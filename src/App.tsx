@@ -62,6 +62,7 @@ import {
   saveShowcaseConfig,
   type ShowcaseConfig,
 } from './lib/showcase';
+import { syncSitemapIndexDoc } from './lib/sitemapSync';
 import {
   loadPaymentConfig,
   markAllNotificationsRead,
@@ -861,26 +862,132 @@ export default function App() {
   }, [isAdmin, adminTasksLoaded, user?.uid, automationConfig, adminTasks, allGames, showToast]);
 
   useEffect(() => {
+    const origin =
+      typeof window !== 'undefined' && window.location.origin
+        ? window.location.origin
+        : 'https://gameaov.alifislam.top';
+    const defaultImage = 'https://i.ibb.co.com/VpCgY2xr/photo-2026-12-30-23-34-24-Photoroom.png';
+    const defaultDesc =
+      'Game AOV — Discover and browse PC games with featured spotlights, smart search, size filters, franchise collections, saved lists, and direct download mirrors.';
+
+    const setMeta = (selector: string, attrs: Record<string, string>, content: string) => {
+      let el = document.head.querySelector(selector) as HTMLMetaElement | null;
+      if (!el) {
+        el = document.createElement('meta');
+        for (const [k, v] of Object.entries(attrs)) {
+          el.setAttribute(k, v);
+        }
+        document.head.appendChild(el);
+      }
+      el.setAttribute('content', content);
+    };
+
+    const setCanonical = (href: string) => {
+      let link = document.head.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
+      if (!link) {
+        link = document.createElement('link');
+        link.setAttribute('rel', 'canonical');
+        document.head.appendChild(link);
+      }
+      link.setAttribute('href', href);
+    };
+
+    let title = 'Game AOV';
+    let desc = defaultDesc;
+    let canonical = `${origin}/`;
+    let image = defaultImage;
+    let robots = 'index, follow';
+    let ldJson: Record<string, unknown> | null = null;
+
     if (selectedGame) {
-      document.title = `${selectedGame.title} — Game AOV`;
-      return;
-    }
-    if (selectedCollection) {
-      document.title = `${selectedCollection.name} — Game AOV`;
-      return;
-    }
-    if (activeTab === 'top') {
-      document.title = 'Top Picks — Game AOV';
+      const gamePath = buildGamePath(selectedGame);
+      title = `${selectedGame.title} — Game AOV`;
+      canonical = `${origin}${gamePath}`;
+      const details = detailsCache[selectedGame.id];
+      desc = details?.description
+        ? details.description.replace(/\s+/g, ' ').trim().slice(0, 158)
+        : `Download ${selectedGame.title}${selectedGame.size ? ` (${selectedGame.size})` : ''}${selectedGame.build ? ` Build ${selectedGame.build}` : ''} for PC on Game AOV — direct mirrors, requirements, and community ratings.`;
+      image = selectedGame.imageUrl && /^https?:\/\//i.test(selectedGame.imageUrl)
+        ? selectedGame.imageUrl
+        : defaultImage;
+
+      ldJson = {
+        '@context': 'https://schema.org',
+        '@type': 'VideoGame',
+        name: selectedGame.title,
+        url: canonical,
+        image,
+        description: desc,
+        operatingSystem: 'Windows',
+        applicationCategory: 'Game',
+        publisher: { '@type': 'Organization', name: 'Game AOV' },
+        ...(details?.genre ? { genre: details.genre } : {}),
+        ...(details?.developer ? { author: { '@type': 'Organization', name: details.developer } } : {}),
+        ...(details?.releaseYear && /^\d{4}$/.test(details.releaseYear)
+          ? { datePublished: details.releaseYear }
+          : {}),
+        offers:
+          selectedGame.isPremium && typeof selectedGame.price === 'number' && selectedGame.price > 0
+            ? {
+                '@type': 'Offer',
+                price: String(selectedGame.price),
+                priceCurrency: selectedGame.currency || 'BDT',
+                url: canonical,
+              }
+            : {
+                '@type': 'Offer',
+                price: '0',
+                priceCurrency: 'USD',
+                url: canonical,
+              },
+      };
+    } else if (selectedCollection) {
+      const colSlug = slugifyRoute(selectedCollection.name || selectedCollection.id) || selectedCollection.id;
+      title = `${selectedCollection.name} — Game AOV`;
+      desc = `Browse every ${selectedCollection.name} PC game installment on Game AOV with direct download mirrors and file sizes.`;
+      canonical = `${origin}/collections/${colSlug}`;
+    } else if (activeTab === 'top') {
+      title = 'Top Picks — Game AOV';
+      desc = 'Most downloaded and highest-rated PC games on Game AOV.';
+      canonical = `${origin}/top`;
     } else if (activeTab === 'collections') {
-      document.title = 'Collections — Game AOV';
+      title = 'Collections — Game AOV';
+      desc = 'Explore PC game franchises and series grouped cleanly on Game AOV.';
+      canonical = `${origin}/collections`;
     } else if (activeTab === 'saved') {
-      document.title = 'Saved — Game AOV';
+      title = 'Saved — Game AOV';
+      desc = 'Your saved PC games library on Game AOV.';
+      canonical = `${origin}/saved`;
+      robots = 'noindex, follow';
     } else if (activeTab === 'request') {
-      document.title = 'Request — Game AOV';
-    } else {
-      document.title = 'Game AOV';
+      title = 'Request — Game AOV';
+      desc = 'Request PC games to be added to the Game AOV live catalogue.';
+      canonical = `${origin}/request`;
     }
-  }, [selectedGame, selectedCollection, activeTab]);
+
+    document.title = title;
+    setCanonical(canonical);
+    setMeta('meta[name="description"]', { name: 'description' }, desc);
+    setMeta('meta[name="robots"]', { name: 'robots' }, robots);
+    setMeta('meta[property="og:url"]', { property: 'og:url' }, canonical);
+    setMeta('meta[property="og:title"]', { property: 'og:title' }, title);
+    setMeta('meta[property="og:description"]', { property: 'og:description' }, desc);
+    setMeta('meta[property="og:image"]', { property: 'og:image' }, image);
+    setMeta('meta[name="twitter:title"]', { name: 'twitter:title' }, title);
+    setMeta('meta[name="twitter:description"]', { name: 'twitter:description' }, desc);
+    setMeta('meta[name="twitter:image"]', { name: 'twitter:image' }, image);
+
+    const existingLd = document.getElementById('gv-dynamic-jsonld');
+    if (ldJson) {
+      const script = existingLd ?? document.createElement('script');
+      script.id = 'gv-dynamic-jsonld';
+      script.setAttribute('type', 'application/ld+json');
+      script.textContent = JSON.stringify(ldJson);
+      if (!existingLd) document.head.appendChild(script);
+    } else if (existingLd) {
+      existingLd.remove();
+    }
+  }, [selectedGame, selectedCollection, activeTab, detailsCache]);
 
   const deletedGamesList = useMemo(
     () =>
@@ -978,6 +1085,15 @@ export default function App() {
   const savedSet = useMemo(() => new Set(savedIds), [savedIds]);
   const topGames = useMemo(() => getTopGames(allGames, rankingStatsMap), [allGames, rankingStatsMap]);
   const collections = useMemo(() => buildCollections(allGames), [allGames]);
+
+  // Keep single-doc sitemap manifest synced automatically whenever an admin updates the catalogue
+  useEffect(() => {
+    if (!isAdmin || allGames.length === 0) return;
+    const timer = window.setTimeout(() => {
+      syncSitemapIndexDoc(allGames, collections, { detailsMap: detailsCache }).catch(() => {});
+    }, 2500);
+    return () => window.clearTimeout(timer);
+  }, [isAdmin, allGames, collections, detailsCache]);
 
   // Resolve deep-linked /game/<id> or /collections/<slug> once live catalog loads
   useEffect(() => {

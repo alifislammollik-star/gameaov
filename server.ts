@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
+import fs from 'fs';
 import https from 'https';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -776,6 +777,297 @@ app.post('/api/check-link', async (req, res) => {
   }
 });
 
+// Dynamic automatic SEO routes (/sitemap.xml & /robots.txt) mirroring worker/index.ts
+const FIRESTORE_PROJECT_ID = 'game-85ead';
+const FIRESTORE_BASE = `https://firestore.googleapis.com/v1/projects/${FIRESTORE_PROJECT_ID}/databases/(default)/documents`;
+const SITEMAP_INDEX_DOC_ID = 'site-sitemap-index';
+const DEFAULT_OG_IMAGE = 'https://i.ibb.co.com/VpCgY2xr/photo-2026-12-30-23-34-24-Photoroom.png';
+const DEFAULT_DESCRIPTION =
+  'Game AOV — Discover and browse PC games with featured spotlights, smart search, size filters, franchise collections, saved lists, and direct download mirrors.';
+
+function slugifySeoRoute(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 72);
+}
+
+function buildSeoGamePath(id: number | string, title: string): string {
+  const slug = slugifySeoRoute(title);
+  return slug ? `/game/${id}-${slug}` : `/game/${id}`;
+}
+
+function escapeXmlSeo(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function escapeHtmlAttrSeo(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function toIsoDateSeo(raw: string | undefined | null): string {
+  if (!raw) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) return '';
+  return parsed.toISOString().slice(0, 10);
+}
+
+interface FsField {
+  stringValue?: string;
+  integerValue?: string;
+  doubleValue?: number;
+  booleanValue?: boolean;
+}
+
+interface FsDoc {
+  name?: string;
+  updateTime?: string;
+  fields?: Record<string, FsField>;
+}
+
+function getFsStr(fields: Record<string, FsField> | undefined, key: string): string {
+  const f = fields?.[key];
+  if (!f) return '';
+  if (typeof f.stringValue === 'string') return f.stringValue.trim();
+  if (typeof f.integerValue === 'string') return f.integerValue.trim();
+  if (typeof f.doubleValue === 'number') return String(f.doubleValue);
+  return '';
+}
+
+function getFsNum(fields: Record<string, FsField> | undefined, key: string): number {
+  const f = fields?.[key];
+  if (!f) return NaN;
+  if (typeof f.integerValue === 'string') return Number(f.integerValue);
+  if (typeof f.doubleValue === 'number') return f.doubleValue;
+  if (typeof f.stringValue === 'string') return Number(f.stringValue);
+  return NaN;
+}
+
+function getReqOrigin(req: express.Request): string {
+  const proto = (req.header('x-forwarded-proto') || req.protocol || 'http').split(',')[0].trim();
+  const host = (req.header('x-forwarded-host') || req.get('host') || `localhost:${PORT}`).split(',')[0].trim();
+  return `${proto}://${host}`;
+}
+
+interface SitemapRow {
+  loc: string;
+  lastmod?: string;
+  changefreq: string;
+  priority: string;
+}
+
+function renderSitemapXml(entries: SitemapRow[]): string {
+  const body = entries.map((e) =>
+    [
+      '  <url>',
+      `    <loc>${escapeXmlSeo(e.loc)}</loc>`,
+      ...(e.lastmod ? [`    <lastmod>${escapeXmlSeo(e.lastmod)}</lastmod>`] : []),
+      `    <changefreq>${escapeXmlSeo(e.changefreq)}</changefreq>`,
+      `    <priority>${escapeXmlSeo(e.priority)}</priority>`,
+      '  </url>',
+    ].join('\n')
+  );
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    ...body,
+    '</urlset>',
+  ].join('\n');
+}
+
+function coreSitemapRows(origin: string): SitemapRow[] {
+  return [
+    { loc: `${origin}/`, changefreq: 'daily', priority: '1.0' },
+    { loc: `${origin}/top`, changefreq: 'daily', priority: '0.9' },
+    { loc: `${origin}/collections`, changefreq: 'weekly', priority: '0.8' },
+    { loc: `${origin}/request`, changefreq: 'monthly', priority: '0.5' },
+  ];
+}
+
+let cachedSitemap: { origin: string; xml: string; expiresAt: number } | null = null;
+
+async function buildLiveSitemapRows(origin: string): Promise<SitemapRow[]> {
+  const entries: SitemapRow[] = [...coreSitemapRows(origin)];
+
+  // 1) Compact 1-read manifest first
+  const manifestRes = await fetch(`${FIRESTORE_BASE}/gameDetails/${SITEMAP_INDEX_DOC_ID}`);
+  if (manifestRes.ok) {
+    const manifestDoc = (await manifestRes.json()) as FsDoc;
+    const rawGames = getFsStr(manifestDoc.fields, 'entries');
+    const rawCollections = getFsStr(manifestDoc.fields, 'collections');
+    const manifestDate = toIsoDateSeo(getFsStr(manifestDoc.fields, 'updatedAt') || manifestDoc.updateTime);
+
+    const seenCol = new Set<string>();
+    if (rawCollections) {
+      for (const line of rawCollections.split('\n')) {
+        const slug = line.trim();
+        if (!slug || seenCol.has(slug)) continue;
+        seenCol.add(slug);
+        entries.push({
+          loc: `${origin}/collections/${slug}`,
+          ...(manifestDate ? { lastmod: manifestDate } : {}),
+          changefreq: 'weekly',
+          priority: '0.7',
+        });
+      }
+    }
+
+    const seenGame = new Set<string>();
+    if (rawGames) {
+      for (const line of rawGames.split('\n')) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        const [rawId, rawSlug = '', rawDate = ''] = trimmed.split('|');
+        if (!/^\d+$/.test(rawId) || seenGame.has(rawId)) continue;
+        seenGame.add(rawId);
+        const safeSlug = rawSlug.replace(/[^a-z0-9-]/gi, '').toLowerCase();
+        const gamePath = safeSlug ? `/game/${rawId}-${safeSlug}` : `/game/${rawId}`;
+        const lastmod = toIsoDateSeo(rawDate) || manifestDate;
+        entries.push({
+          loc: `${origin}${gamePath}`,
+          ...(lastmod ? { lastmod } : {}),
+          changefreq: 'weekly',
+          priority: '0.8',
+        });
+      }
+    }
+
+    if (seenGame.size > 0) return entries;
+  } else if (manifestRes.status !== 404) {
+    throw new Error(`Firestore manifest HTTP ${manifestRes.status}`);
+  }
+
+  // 2) Automatic full catalogue fallback
+  const seenIds = new Set<string>();
+  let pageToken = '';
+  for (let page = 0; page < 25; page++) {
+    const query = new URLSearchParams();
+    query.set('pageSize', '300');
+    query.append('mask.fieldPaths', 'id');
+    query.append('mask.fieldPaths', 'title');
+    query.append('mask.fieldPaths', 'updatedAt');
+    if (pageToken) query.set('pageToken', pageToken);
+
+    const listRes = await fetch(`${FIRESTORE_BASE}/games?${query.toString()}`);
+    if (!listRes.ok) {
+      throw new Error(`Firestore games list HTTP ${listRes.status}`);
+    }
+    const data = (await listRes.json()) as {
+      documents?: FsDoc[];
+      nextPageToken?: string;
+    };
+
+    for (const d of data.documents ?? []) {
+      const docId = (d.name?.split('/').pop() || '').trim();
+      const numId = getFsNum(d.fields, 'id');
+      const finalId = Number.isFinite(numId) && numId > 0 ? String(Math.floor(numId)) : docId;
+      if (!/^\d+$/.test(finalId) || seenIds.has(finalId)) continue;
+      const title = getFsStr(d.fields, 'title');
+      if (!title) continue;
+      seenIds.add(finalId);
+      const lastmod = toIsoDateSeo(getFsStr(d.fields, 'updatedAt') || d.updateTime);
+      entries.push({
+        loc: `${origin}${buildSeoGamePath(finalId, title)}`,
+        ...(lastmod ? { lastmod } : {}),
+        changefreq: 'weekly',
+        priority: '0.8',
+      });
+    }
+
+    if (!data.nextPageToken) break;
+    pageToken = data.nextPageToken;
+  }
+
+  return entries;
+}
+
+app.get('/sitemap.xml', async (req, res) => {
+  const origin = getReqOrigin(req);
+  res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+
+  if (cachedSitemap && cachedSitemap.origin === origin && cachedSitemap.expiresAt > Date.now()) {
+    res.setHeader('Cache-Control', 'public, max-age=1800, s-maxage=21600');
+    return res.status(200).send(cachedSitemap.xml);
+  }
+
+  try {
+    const rows = await buildLiveSitemapRows(origin);
+    const xml = renderSitemapXml(rows);
+    cachedSitemap = { origin, xml, expiresAt: Date.now() + 60 * 60 * 1000 };
+    res.setHeader('Cache-Control', 'public, max-age=1800, s-maxage=21600');
+    return res.status(200).send(xml);
+  } catch {
+    const fallbackXml = renderSitemapXml(coreSitemapRows(origin));
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Retry-After', '3600');
+    return res.status(503).send(fallbackXml);
+  }
+});
+
+app.get('/robots.txt', (req, res) => {
+  const origin = getReqOrigin(req);
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  return res.status(200).send(
+    ['User-agent: *', 'Allow: /', 'Disallow: /api/', 'Disallow: /saved', '', `Sitemap: ${origin}/sitemap.xml`, ''].join(
+      '\n'
+    )
+  );
+});
+
+function replaceMetaNode(html: string, pattern: RegExp, replacement: string): string {
+  if (pattern.test(html)) return html.replace(pattern, replacement);
+  return html.replace('</head>', `    ${replacement}\n  </head>`);
+}
+
+function injectServerSeoHtml(
+  html: string,
+  meta: {
+    title: string;
+    description: string;
+    canonical: string;
+    image?: string;
+    robots?: string;
+    jsonLd?: Record<string, unknown> | null;
+  }
+): string {
+  const safeTitle = escapeHtmlAttrSeo(meta.title);
+  const safeDesc = escapeHtmlAttrSeo(meta.description);
+  const safeCanonical = escapeHtmlAttrSeo(meta.canonical);
+  const safeImage = escapeHtmlAttrSeo(meta.image || DEFAULT_OG_IMAGE);
+  const safeRobots = escapeHtmlAttrSeo(meta.robots || 'index, follow');
+
+  let out = html.replace(/<title>[\s\S]*?<\/title>/i, `<title>${safeTitle}</title>`);
+  out = replaceMetaNode(out, /<meta\s+name="description"[\s\S]*?\/>/i, `<meta name="description" content="${safeDesc}" />`);
+  out = replaceMetaNode(out, /<meta\s+name="robots"[\s\S]*?\/>/i, `<meta name="robots" content="${safeRobots}" />`);
+  out = replaceMetaNode(out, /<link\s+rel="canonical"[\s\S]*?\/>/i, `<link rel="canonical" href="${safeCanonical}" />`);
+  out = replaceMetaNode(out, /<meta\s+property="og:url"[\s\S]*?\/>/i, `<meta property="og:url" content="${safeCanonical}" />`);
+  out = replaceMetaNode(out, /<meta\s+property="og:title"[\s\S]*?\/>/i, `<meta property="og:title" content="${safeTitle}" />`);
+  out = replaceMetaNode(out, /<meta\s+property="og:description"[\s\S]*?\/>/i, `<meta property="og:description" content="${safeDesc}" />`);
+  out = replaceMetaNode(out, /<meta\s+property="og:image"[\s\S]*?\/>/i, `<meta property="og:image" content="${safeImage}" />`);
+  out = replaceMetaNode(out, /<meta\s+name="twitter:title"[\s\S]*?\/>/i, `<meta name="twitter:title" content="${safeTitle}" />`);
+  out = replaceMetaNode(out, /<meta\s+name="twitter:description"[\s\S]*?\/>/i, `<meta name="twitter:description" content="${safeDesc}" />`);
+  out = replaceMetaNode(out, /<meta\s+name="twitter:image"[\s\S]*?\/>/i, `<meta name="twitter:image" content="${safeImage}" />`);
+  if (meta.jsonLd) {
+    const ld = JSON.stringify(meta.jsonLd).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
+    out = out.replace('</head>', `    <script id="gv-dynamic-jsonld" type="application/ld+json">${ld}</script>\n  </head>`);
+  }
+  return out;
+}
+
 async function startServer() {
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
@@ -786,9 +1078,69 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(__dirname, 'dist');
+    const indexHtmlPath = path.join(distPath, 'index.html');
+    const cachedIndexHtml = fs.existsSync(indexHtmlPath) ? fs.readFileSync(indexHtmlPath, 'utf8') : '';
+
     app.use(express.static(distPath));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+    app.get('*', async (req, res) => {
+      if (!cachedIndexHtml) {
+        return res.sendFile(indexHtmlPath);
+      }
+      const origin = getReqOrigin(req);
+      const cleanPath = req.path.replace(/\/+$/, '') || '/';
+      const gameMatch = cleanPath.match(/^\/game\/(\d+)(?:-[^/]*)?$/i);
+      if (gameMatch) {
+        try {
+          const gRes = await fetch(
+            `${FIRESTORE_BASE}/games/${encodeURIComponent(gameMatch[1])}?mask.fieldPaths=title&mask.fieldPaths=size&mask.fieldPaths=build&mask.fieldPaths=imageUrl&mask.fieldPaths=genre&mask.fieldPaths=developer&mask.fieldPaths=releaseYear&mask.fieldPaths=description`
+          );
+          if (gRes.ok) {
+            const doc = (await gRes.json()) as FsDoc;
+            const title = getFsStr(doc.fields, 'title');
+            if (title) {
+              const size = getFsStr(doc.fields, 'size');
+              const build = getFsStr(doc.fields, 'build');
+              const desc =
+                getFsStr(doc.fields, 'description').replace(/\s+/g, ' ').trim().slice(0, 158) ||
+                `Download ${title}${size ? ` (${size})` : ''}${build ? ` Build ${build}` : ''} for PC on Game AOV — direct mirrors, requirements, and community ratings.`;
+              const rawImage = getFsStr(doc.fields, 'imageUrl');
+              const image = /^https?:\/\//i.test(rawImage) ? rawImage : DEFAULT_OG_IMAGE;
+              const canonical = `${origin}${buildSeoGamePath(gameMatch[1], title)}`;
+              const ld: Record<string, unknown> = {
+                '@context': 'https://schema.org',
+                '@type': 'VideoGame',
+                name: title,
+                url: canonical,
+                image,
+                description: desc,
+                operatingSystem: 'Windows',
+                applicationCategory: 'Game',
+                publisher: { '@type': 'Organization', name: 'Game AOV' },
+              };
+              const genre = getFsStr(doc.fields, 'genre');
+              const developer = getFsStr(doc.fields, 'developer');
+              const releaseYear = getFsStr(doc.fields, 'releaseYear');
+              if (genre) ld.genre = genre;
+              if (developer) ld.author = { '@type': 'Organization', name: developer };
+              if (/^\d{4}$/.test(releaseYear)) ld.datePublished = releaseYear;
+              return res
+                .type('html')
+                .send(injectServerSeoHtml(cachedIndexHtml, { title: `${title} — Game AOV`, description: desc, canonical, image, jsonLd: ld }));
+            }
+          }
+        } catch {
+          // Fall through to clean canonical HTML
+        }
+      }
+      const isSaved = cleanPath === '/saved';
+      return res.type('html').send(
+        injectServerSeoHtml(cachedIndexHtml, {
+          title: cleanPath === '/top' ? 'Top Picks — Game AOV' : cleanPath === '/collections' ? 'Collections — Game AOV' : cleanPath === '/request' ? 'Request a Game — Game AOV' : isSaved ? 'Saved Games — Game AOV' : 'Game AOV',
+          description: DEFAULT_DESCRIPTION,
+          canonical: `${origin}${cleanPath}`,
+          robots: isSaved ? 'noindex, follow' : 'index, follow',
+        })
+      );
     });
   }
 
