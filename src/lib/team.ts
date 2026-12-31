@@ -92,7 +92,7 @@ export async function checkCurrentUserAdminAccess(rawEmail: string): Promise<boo
   try {
     const snap = await getDoc(doc(db, 'adminEmails', email));
     if (!snap.exists()) return false;
-    return snap.data()?.enabled === true;
+    return snap.data()?.enabled !== false;
   } catch {
     return false;
   }
@@ -119,7 +119,7 @@ export function subscribeCurrentUserAdminAccess(
   return onSnapshot(
     doc(db, 'adminEmails', email),
     (snap) => {
-      onChange(snap.exists() && snap.data()?.enabled === true);
+      onChange(snap.exists() && snap.data()?.enabled !== false);
     },
     (err) => {
       console.warn('Could not check adminEmails access:', err);
@@ -129,27 +129,42 @@ export function subscribeCurrentUserAdminAccess(
   );
 }
 
+function mapAdminMembersSnapshot(
+  forEach: (cb: (id: string, data: Record<string, unknown>) => void) => void
+): AdminMember[] {
+  const byEmail = new Map<string, { member: AdminMember; canonical: boolean }>();
+  forEach((docId, d) => {
+    const email = normalizeEmail(typeof d.email === 'string' ? d.email : docId);
+    if (!email || email === OWNER_EMAIL.toLowerCase()) return;
+    const canonical = docId === email;
+    const member: AdminMember = {
+      email,
+      label: typeof d.label === 'string' ? d.label : 'Admin',
+      enabled: d.enabled !== false,
+      addedBy: typeof d.addedBy === 'string' ? d.addedBy : OWNER_EMAIL,
+      addedAt: typeof d.addedAt === 'string' ? d.addedAt : '',
+    };
+    const prev = byEmail.get(email);
+    if (!prev || (canonical && !prev.canonical)) {
+      byEmail.set(email, { member, canonical });
+    }
+  });
+  const list = Array.from(byEmail.values()).map((entry) => entry.member);
+  list.sort((a, b) => (b.addedAt || '').localeCompare(a.addedAt || ''));
+  return list;
+}
+
 export function subscribeAdminMembers(
   onChange: (members: AdminMember[]) => void
 ): Unsubscribe {
   return onSnapshot(
     collection(db, 'adminEmails'),
     (snap) => {
-      const list: AdminMember[] = [];
-      snap.forEach((docSnap) => {
-        const d = docSnap.data() as Record<string, unknown>;
-        const email = normalizeEmail(typeof d.email === 'string' ? d.email : docSnap.id);
-        if (!email || email === OWNER_EMAIL.toLowerCase()) return;
-        list.push({
-          email,
-          label: typeof d.label === 'string' ? d.label : 'Admin',
-          enabled: d.enabled !== false,
-          addedBy: typeof d.addedBy === 'string' ? d.addedBy : OWNER_EMAIL,
-          addedAt: typeof d.addedAt === 'string' ? d.addedAt : '',
-        });
-      });
-      list.sort((a, b) => (b.addedAt || '').localeCompare(a.addedAt || ''));
-      onChange(list);
+      onChange(
+        mapAdminMembersSnapshot((cb) => {
+          snap.forEach((docSnap) => cb(docSnap.id, docSnap.data() as Record<string, unknown>));
+        })
+      );
     },
     () => {
       // Ignore quietly if rules haven't been deployed yet
@@ -159,21 +174,9 @@ export function subscribeAdminMembers(
 
 export async function loadAllAdminMembers(): Promise<AdminMember[]> {
   const snap = await getDocs(collection(db, 'adminEmails'));
-  const list: AdminMember[] = [];
-  snap.forEach((docSnap) => {
-    const d = docSnap.data() as Record<string, unknown>;
-    const email = normalizeEmail(typeof d.email === 'string' ? d.email : docSnap.id);
-    if (!email || email === OWNER_EMAIL.toLowerCase()) return;
-    list.push({
-      email,
-      label: typeof d.label === 'string' ? d.label : 'Admin',
-      enabled: d.enabled !== false,
-      addedBy: typeof d.addedBy === 'string' ? d.addedBy : OWNER_EMAIL,
-      addedAt: typeof d.addedAt === 'string' ? d.addedAt : '',
-    });
+  return mapAdminMembersSnapshot((cb) => {
+    snap.forEach((docSnap) => cb(docSnap.id, docSnap.data() as Record<string, unknown>));
   });
-  list.sort((a, b) => (b.addedAt || '').localeCompare(a.addedAt || ''));
-  return list;
 }
 
 export async function addAdminMember(
@@ -204,7 +207,11 @@ export async function toggleAdminMember(email: string, enabled: boolean): Promis
   if (!clean || clean === OWNER_EMAIL.toLowerCase()) {
     throw new Error('Owner account cannot be modified.');
   }
-  await updateDoc(doc(db, 'adminEmails', clean), { enabled });
+  await setDoc(
+    doc(db, 'adminEmails', clean),
+    { email: clean, enabled },
+    { merge: true }
+  );
 }
 
 export async function removeAdminMember(email: string): Promise<void> {

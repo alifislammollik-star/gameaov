@@ -3,6 +3,8 @@ import { db } from './firebase';
 
 export interface ShowcaseConfig {
   photos: string[];
+  adminPhotos?: string[];
+  adminName?: string;
   musicUrl: string;
   updatedAt?: string;
 }
@@ -11,6 +13,8 @@ export const SHOWCASE_STORAGE_KEY = 'gv_showcase_config_v1';
 
 export const EMPTY_SHOWCASE_CONFIG: ShowcaseConfig = {
   photos: [],
+  adminPhotos: [],
+  adminName: '',
   musicUrl: '',
 };
 
@@ -23,9 +27,16 @@ function sanitizeConfig(raw: unknown): ShowcaseConfig {
         .map((item) => item.trim())
         .slice(0, 12)
     : [];
+  const adminPhotos = Array.isArray(obj.adminPhotos)
+    ? obj.adminPhotos
+        .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+        .map((item) => item.trim())
+        .slice(0, 8)
+    : [];
+  const adminName = typeof obj.adminName === 'string' ? obj.adminName.trim().slice(0, 48) : '';
   const musicUrl = typeof obj.musicUrl === 'string' ? obj.musicUrl.trim() : '';
   const updatedAt = typeof obj.updatedAt === 'string' ? obj.updatedAt : undefined;
-  return { photos, musicUrl, updatedAt };
+  return { photos, adminPhotos, adminName, musicUrl, updatedAt };
 }
 
 export function readCachedShowcaseConfig(): ShowcaseConfig {

@@ -19,6 +19,8 @@ interface FeaturedHeroProps {
   savedSet: Set<number>;
   statsMap?: Record<number, GameStatsSummary>;
   creatorPhotos?: string[];
+  adminPhotos?: string[];
+  adminName?: string;
   t?: TranslationStrings;
   onSelect: (game: Game) => void;
   onToggleSave: (gameId: number) => void;
@@ -43,6 +45,8 @@ export function FeaturedHero({
   savedSet,
   statsMap,
   creatorPhotos = [],
+  adminPhotos = [],
+  adminName = '',
   t,
   onSelect,
   onToggleSave,
@@ -65,6 +69,9 @@ export function FeaturedHero({
   const [creatorIdx, setCreatorIdx] = useState(0);
   const [creatorPaused, setCreatorPaused] = useState(false);
   const [creatorImgFailed, setCreatorImgFailed] = useState<Record<number, boolean>>({});
+  const [adminIdx, setAdminIdx] = useState(0);
+  const [adminPaused, setAdminPaused] = useState(false);
+  const [adminImgFailed, setAdminImgFailed] = useState<Record<number, boolean>>({});
   const [creatorTilt, setCreatorTilt] = useState({ rx: 0, ry: 0, gx: 50, gy: 50, active: false });
   const [creatorFx, setCreatorFx] = useState<{ cls: string; key: number } | null>(null);
   const [creatorSparks, setCreatorSparks] = useState<
@@ -134,6 +141,14 @@ export function FeaturedHero({
   const creatorCount = cleanCreatorPhotos.length;
   const safeCreatorIdx = creatorCount > 0 ? creatorIdx % creatorCount : 0;
 
+  const cleanAdminPhotos = adminPhotos.filter(
+    (p) => typeof p === 'string' && p.trim().length > 0
+  );
+  const adminCount = cleanAdminPhotos.length;
+  const safeAdminIdx = adminCount > 0 ? adminIdx % adminCount : 0;
+  const displayAdminName = adminName.trim() || 'Admin';
+  const hasAnyPortrait = creatorCount > 0 || adminCount > 0;
+
   useEffect(() => {
     if (creatorPaused || creatorCount <= 1) return;
     const timer = window.setInterval(() => {
@@ -141,6 +156,14 @@ export function FeaturedHero({
     }, CREATOR_AUTO_MS);
     return () => window.clearInterval(timer);
   }, [creatorPaused, creatorCount]);
+
+  useEffect(() => {
+    if (adminPaused || adminCount <= 1) return;
+    const timer = window.setInterval(() => {
+      setAdminIdx((prev) => (prev + 1) % adminCount);
+    }, CREATOR_AUTO_MS);
+    return () => window.clearInterval(timer);
+  }, [adminPaused, adminCount]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLElement>) => {
     if (count <= 1 || fling || isShuffling) return;
@@ -390,15 +413,17 @@ export function FeaturedHero({
       {/* Main Content Stage — Mobile: Creator (start) + Game Deck (end) on top, Copy below; Tablet: stacked left + deck right; Desktop: full 3-column spotlight */}
       <div
         className={`relative z-10 grid min-h-[320px] items-center gap-x-3 gap-y-5 p-4 pb-14 sm:min-h-[360px] sm:gap-x-6 sm:p-7 sm:pb-14 md:gap-x-0 md:gap-y-4 md:items-stretch lg:min-h-[430px] lg:gap-y-0 lg:py-9 lg:ps-9 lg:pe-4 xl:ps-11 xl:pe-6 ${
-          creatorCount > 0
+          hasAnyPortrait
             ? 'grid-cols-2 md:grid-cols-[minmax(0,48%)_minmax(0,52%)] lg:grid-cols-[auto_minmax(0,1fr)_minmax(0,45%)] lg:gap-x-6 xl:grid-cols-[auto_minmax(0,1fr)_minmax(0,50%)] xl:gap-x-7'
             : 'grid-cols-1 md:grid-cols-[minmax(0,48%)_minmax(0,52%)] lg:grid-cols-[minmax(0,49%)_minmax(0,51%)] xl:grid-cols-[minmax(0,46%)_minmax(0,54%)]'
         }`}
       >
-        {/* Creator Portrait Card Deck */}
-        {creatorCount > 0 && (
+        {/* Creator & Separate Admin Portrait Showcase */}
+        {hasAnyPortrait && (
+          <div className="relative z-30 flex items-end justify-center gap-2.5 sm:gap-3.5 md:col-start-1 md:row-start-1 md:justify-start md:self-end lg:col-start-1 lg:row-start-1 lg:self-center">
+            {creatorCount > 0 && (
           <div
-            className="creator-float-gentle relative z-30 shrink-0 select-none justify-self-center md:col-start-1 md:row-start-1 md:justify-self-start md:self-end lg:col-start-1 lg:row-start-1 lg:self-center"
+            className="creator-float-gentle relative z-30 shrink-0 select-none"
             style={{ perspective: '1000px' }}
             onMouseEnter={() => setCreatorPaused(true)}
             onMouseLeave={() => {
@@ -635,6 +660,137 @@ export function FeaturedHero({
                 <div className="pointer-events-none absolute inset-0 rounded-[16.5px] ring-1 ring-inset ring-white/15" />
               </div>
             </button>
+          </div>
+            )}
+
+            {/* Separate Admin Portrait Card alongside Owner */}
+            {adminCount > 0 && (
+              <div
+                className="creator-float-gentle relative z-20 shrink-0 select-none"
+                style={{ animationDelay: '1.1s' }}
+                onMouseEnter={() => setAdminPaused(true)}
+                onMouseLeave={() => setAdminPaused(false)}
+              >
+                <div
+                  aria-hidden="true"
+                  className="creator-energy-aura pointer-events-none absolute -inset-2 rounded-[22px] opacity-75 blur-xl"
+                />
+                {adminCount > 1 && (
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 overflow-hidden rounded-[16px] border border-orange-400/50 bg-[#08080e] opacity-85 shadow-lg transition-transform duration-700 ease-[cubic-bezier(0.22,1.15,0.36,1)]"
+                    style={{
+                      transform:
+                        safeAdminIdx % 2 === 0
+                          ? 'translate3d(6px, 4px, 0) rotate(6deg) scale(0.94)'
+                          : 'translate3d(-6px, 4px, 0) rotate(-6deg) scale(0.94)',
+                    }}
+                  >
+                    <img
+                      src={cleanAdminPhotos[(safeAdminIdx + 1) % adminCount]}
+                      alt=""
+                      draggable={false}
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-cover object-top opacity-80"
+                    />
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (adminCount > 1) {
+                      setAdminIdx((prev) => (prev + 1) % adminCount);
+                    }
+                  }}
+                  aria-label={`${displayAdminName} admin portrait`}
+                  title={adminCount > 1 ? 'Tap to view next admin photo' : displayAdminName}
+                  className={`group/adm relative block overflow-hidden rounded-[16px] p-[1.5px] shadow-[0_14px_34px_-12px_rgba(var(--gv-accent-rgb),0.45),0_10px_24px_-10px_rgba(0,0,0,0.9)] transition-transform duration-300 hover:-translate-y-1 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 ${
+                    creatorCount > 0
+                      ? 'h-[112px] w-[84px] sm:h-[154px] sm:w-[116px] md:h-[144px] md:w-[108px] lg:h-[188px] lg:w-[140px] xl:h-[212px] xl:w-[158px]'
+                      : 'h-[160px] w-[120px] sm:h-[210px] sm:w-[158px] md:h-[192px] md:w-[144px] lg:h-[256px] lg:w-[190px] xl:h-[282px] xl:w-[210px]'
+                  }`}
+                >
+                  <span aria-hidden="true" className="creator-energy-spin pointer-events-none" />
+                  <div className="relative h-full w-full overflow-hidden rounded-[14.5px] bg-[#08080e]">
+                    {cleanAdminPhotos.map((src, idx) => {
+                      const isActive = idx === safeAdminIdx;
+                      return (
+                        <div
+                          key={`adm-${idx}-${src.slice(0, 48)}`}
+                          aria-hidden={!isActive}
+                          className="absolute inset-0 transition-[opacity,transform,filter] duration-[800ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
+                          style={{
+                            opacity: isActive ? 1 : 0,
+                            transform: isActive ? 'scale(1)' : 'scale(0.94)',
+                            filter: isActive ? 'blur(0px)' : 'blur(2px)',
+                          }}
+                        >
+                          {!adminImgFailed[idx] ? (
+                            <img
+                              key={isActive ? `adm-active-${safeAdminIdx}` : `adm-idle-${idx}`}
+                              src={src}
+                              alt={displayAdminName}
+                              draggable={false}
+                              referrerPolicy="no-referrer"
+                              onError={() =>
+                                setAdminImgFailed((prev) => ({ ...prev, [idx]: true }))
+                              }
+                              className={`relative h-full w-full object-cover object-top ${
+                                isActive ? 'portrait-ken-burns' : ''
+                              }`}
+                            />
+                          ) : (
+                            <div className="flex h-full w-full items-center justify-center px-2 text-center">
+                              <span className="alif-name-on-dark font-signature inline-block text-lg font-bold leading-tight normal-case">
+                                {displayAdminName}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+
+                    <div
+                      key={`adm-sheen-${safeAdminIdx}`}
+                      aria-hidden="true"
+                      className="creator-auto-sheen pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-white/30 to-transparent"
+                    />
+
+                    {/* Bottom Scrim + Matching Glowing Signature Name */}
+                    <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#050508] via-[#050508]/85 to-transparent px-2 pt-7 pb-1.5 text-start sm:px-2.5 sm:pt-9 sm:pb-2">
+                      <span
+                        dir="ltr"
+                        className="alif-name-on-dark font-signature block truncate whitespace-nowrap text-[14px] font-bold normal-case sm:text-[17px] lg:text-[19px]"
+                      >
+                        {displayAdminName}
+                      </span>
+                      {adminCount > 1 && (
+                        <div className="mt-1 flex items-center gap-1">
+                          {cleanAdminPhotos.map((_, dotIdx) => (
+                            <span
+                              key={dotIdx}
+                              className="relative h-[2.5px] flex-1 overflow-hidden rounded-full bg-white/25"
+                            >
+                              {dotIdx === safeAdminIdx && (
+                                <span
+                                  key={`adm-dot-${safeAdminIdx}-${adminPaused ? 'p' : 'r'}`}
+                                  className="hero-progress-fill absolute inset-0 rounded-full bg-orange-400 shadow-[0_0_8px_rgba(var(--gv-accent-rgb),0.95)]"
+                                  style={{
+                                    animationDuration: `${CREATOR_AUTO_MS}ms`,
+                                    animationPlayState: adminPaused ? 'paused' : 'running',
+                                  }}
+                                />
+                              )}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </button>
+              </div>
+            )}
           </div>
         )}
 

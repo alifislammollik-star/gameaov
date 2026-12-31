@@ -50,6 +50,7 @@ import {
   loadAllReports,
   loadUserProfile,
   loadUserSavedIds,
+  resolveEffectiveName,
   saveUserSavedIds,
   setReportStatus,
   type GameReport,
@@ -1989,6 +1990,8 @@ export default function App() {
                 <FeaturedHero
                   games={featuredGames}
                   creatorPhotos={showcaseConfig.photos}
+                  adminPhotos={showcaseConfig.adminPhotos}
+                  adminName={showcaseConfig.adminName}
                   savedSet={savedSet}
                   statsMap={statsMap}
                   t={t}
@@ -2403,6 +2406,7 @@ export default function App() {
           paymentRequests={paymentRequests}
           paymentMethods={paymentMethods}
           adminEmail={user?.email || ''}
+          adminDisplayName={resolveEffectiveName(user, userProfile)}
           isOwner={isOwner}
           adminMembers={adminMembers}
           onAdminMembersChange={setAdminMembers}

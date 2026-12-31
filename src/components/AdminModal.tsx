@@ -99,6 +99,7 @@ interface AdminModalProps {
   paymentRequests: PaymentRequest[];
   paymentMethods: PaymentMethod[];
   adminEmail: string;
+  adminDisplayName?: string;
   isOwner: boolean;
   adminMembers: AdminMember[];
   onAdminMembersChange?: (next: AdminMember[]) => void;
@@ -219,6 +220,7 @@ export function AdminModal({
   paymentRequests,
   paymentMethods,
   adminEmail,
+  adminDisplayName = '',
   isOwner,
   adminMembers,
   onAdminMembersChange,
@@ -302,15 +304,22 @@ export function AdminModal({
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [reportFilter, setReportFilter] = useState<'open' | 'resolved' | 'all'>('open');
   const [busyReportId, setBusyReportId] = useState<string | null>(null);
-  // Showcase & Intro studio state (admin-uploaded creator photos + direct music link)
+  // Showcase & Intro studio state (Owner + separate Admin photos + direct music link)
   const [scPhotos, setScPhotos] = useState<string[]>(showcaseConfig.photos);
+  const [scAdminPhotos, setScAdminPhotos] = useState<string[]>(showcaseConfig.adminPhotos ?? []);
+  const [scAdminName, setScAdminName] = useState<string>(
+    showcaseConfig.adminName || (!isOwner ? adminDisplayName : '')
+  );
   const [scMusicUrl, setScMusicUrl] = useState<string>(showcaseConfig.musicUrl);
   const [scPhotoUrlInput, setScPhotoUrlInput] = useState('');
+  const [scAdminUrlInput, setScAdminUrlInput] = useState('');
   const [scUploading, setScUploading] = useState(false);
+  const [scAdminUploading, setScAdminUploading] = useState(false);
   const [scSaving, setScSaving] = useState(false);
   const [scMsg, setScMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [scAudioPlaying, setScAudioPlaying] = useState(false);
   const scPhotoInputRef = useRef<HTMLInputElement>(null);
+  const scAdminPhotoInputRef = useRef<HTMLInputElement>(null);
   const scAudioRef = useRef<HTMLAudioElement | null>(null);
 
   const stopScanRef = useRef(false);
@@ -319,8 +328,10 @@ export function AdminModal({
 
   useEffect(() => {
     setScPhotos(showcaseConfig.photos);
+    setScAdminPhotos(showcaseConfig.adminPhotos ?? []);
+    setScAdminName(showcaseConfig.adminName || (!isOwner ? adminDisplayName : ''));
     setScMusicUrl(showcaseConfig.musicUrl);
-  }, [showcaseConfig]);
+  }, [showcaseConfig, isOwner, adminDisplayName]);
 
   // Populate fields when opening for Edit vs Add
   useEffect(() => {
@@ -592,12 +603,106 @@ export function AdminModal({
       });
   };
 
+  const handleAdminFilesSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    if (files.length === 0) return;
+
+    const validImages = files.filter((f) => f.type.startsWith('image/'));
+    if (validImages.length === 0) {
+      setScMsg({ type: 'err', text: 'Please select valid image files (JPG, PNG, WebP).' });
+      return;
+    }
+
+    const remainingSlots = Math.max(0, 8 - scAdminPhotos.length);
+    if (remainingSlots === 0) {
+      setScMsg({ type: 'err', text: 'Maximum 8 admin photos allowed. Delete one before adding more.' });
+      return;
+    }
+
+    const chosen = validImages.slice(0, remainingSlots);
+    const hasImgbb = Boolean(vaultKeys.imgbbApiKey.trim());
+    setScAdminUploading(true);
+    setScMsg(null);
+    const added: string[] = [];
+
+    try {
+      for (const file of chosen) {
+        if (hasImgbb) {
+          const rawDataUrl = await readFileAsDataUrl(file);
+          const hostedUrl = await uploadViaImgbb(rawDataUrl, `admin-showcase-${Date.now()}`);
+          added.push(hostedUrl);
+        } else {
+          const compressed = await compressPortraitFile(file, 620);
+          added.push(compressed);
+        }
+      }
+
+      if (added.length > 0) {
+        setScAdminPhotos((prev) => [...prev, ...added].slice(0, 8));
+        if (!scAdminName.trim() && adminDisplayName.trim() && !isOwner) {
+          setScAdminName(adminDisplayName.trim());
+        }
+        setScMsg({
+          type: 'ok',
+          text: `${added.length} admin photo${added.length > 1 ? 's' : ''} ready! Click "Save Showcase" to publish live.`,
+        });
+      }
+    } catch (err) {
+      if (added.length > 0) {
+        setScAdminPhotos((prev) => [...prev, ...added].slice(0, 8));
+      }
+      setScMsg({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to upload admin photos.',
+      });
+    } finally {
+      setScAdminUploading(false);
+    }
+  };
+
+  const handleAddAdminPhotoUrl = () => {
+    const clean = scAdminUrlInput.trim();
+    if (!clean) return;
+    if (!/^https?:\/\//i.test(clean) && !clean.startsWith('data:image/')) {
+      setScMsg({ type: 'err', text: 'Enter a valid http/https image URL.' });
+      return;
+    }
+    if (scAdminPhotos.length >= 8) {
+      setScMsg({ type: 'err', text: 'Maximum 8 admin photos allowed.' });
+      return;
+    }
+    if (scAdminPhotos.includes(clean)) {
+      setScMsg({ type: 'err', text: 'This admin photo is already added.' });
+      return;
+    }
+    setScAdminPhotos((prev) => [...prev, clean]);
+    if (!scAdminName.trim() && adminDisplayName.trim() && !isOwner) {
+      setScAdminName(adminDisplayName.trim());
+    }
+    setScAdminUrlInput('');
+    setScMsg({ type: 'ok', text: 'Admin photo added to list. Click "Save Showcase" to apply.' });
+  };
+
+  const handleMoveAdminPhoto = (idx: number, dir: -1 | 1) => {
+    setScAdminPhotos((prev) => {
+      const target = idx + dir;
+      if (target < 0 || target >= prev.length) return prev;
+      const copy = [...prev];
+      const temp = copy[idx];
+      copy[idx] = copy[target];
+      copy[target] = temp;
+      return copy;
+    });
+  };
+
   const handleSaveShowcaseSubmit = async () => {
     setScSaving(true);
     setScMsg(null);
     try {
       const hasImgbb = Boolean(vaultKeys.imgbbApiKey.trim());
       let finalPhotos = [...scPhotos];
+      let finalAdminPhotos = [...scAdminPhotos];
 
       if (hasImgbb && finalPhotos.some((p) => p.startsWith('data:image/'))) {
         const uploadedList: string[] = [];
@@ -614,13 +719,34 @@ export function AdminModal({
         setScPhotos(finalPhotos);
       }
 
+      if (hasImgbb && finalAdminPhotos.some((p) => p.startsWith('data:image/'))) {
+        const uploadedAdminList: string[] = [];
+        for (let i = 0; i < finalAdminPhotos.length; i++) {
+          const item = finalAdminPhotos[i];
+          if (item.startsWith('data:image/')) {
+            const url = await uploadViaImgbb(item, `admin-showcase-${Date.now()}-${i + 1}`);
+            uploadedAdminList.push(url);
+          } else {
+            uploadedAdminList.push(item);
+          }
+        }
+        finalAdminPhotos = uploadedAdminList;
+        setScAdminPhotos(finalAdminPhotos);
+      }
+
+      const resolvedAdminName =
+        scAdminName.trim() || (!isOwner && adminDisplayName.trim() ? adminDisplayName.trim() : '');
+
       await onSaveShowcase({
         photos: finalPhotos,
+        adminPhotos: finalAdminPhotos,
+        adminName: resolvedAdminName,
         musicUrl: scMusicUrl.trim(),
       });
+      setScAdminName(resolvedAdminName);
       setScMsg({
         type: 'ok',
-        text: 'Showcase photos & intro music saved live to Firestore!',
+        text: 'Showcase photos saved live to Firestore!',
       });
     } catch (err) {
       setScMsg({
@@ -1186,7 +1312,7 @@ export function AdminModal({
             }`}
           >
             <Sparkles className="h-3.5 w-3.5" />
-            <span>Showcase ({scPhotos.length})</span>
+            <span>Showcase ({isOwner ? scPhotos.length + scAdminPhotos.length : scAdminPhotos.length})</span>
           </button>
           <button
             type="button"
@@ -2358,7 +2484,8 @@ export function AdminModal({
                 className="hidden"
               />
 
-              {/* Creator Photos Studio */}
+              {/* Owner Creator Photos Studio (Owner only) */}
+              {isOwner && (
               <div className="rounded-xl border border-orange-500/30 bg-orange-500/[0.05] p-4 sm:p-5 dark:bg-orange-500/[0.06]">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
@@ -2491,8 +2618,162 @@ export function AdminModal({
                   </div>
                 )}
               </div>
+              )}
 
-              {/* Direct Intro Music Link */}
+              {/* Separate Admin Showcase Photos Studio (editable by both Owner and delegated Admins) */}
+              <div className="rounded-xl border border-orange-500/30 bg-zinc-50/90 p-4 sm:p-5 dark:border-orange-500/25 dark:bg-[#13131D]">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="font-display text-sm font-bold text-zinc-900 dark:text-white">
+                      Admin Showcase Photos —{' '}
+                      <span className="alif-name-animated font-extrabold">
+                        {(scAdminName || (!isOwner ? adminDisplayName : '') || 'Admin').toUpperCase()}
+                      </span>
+                    </h3>
+                    <p className="mt-0.5 text-[11px] text-zinc-600 dark:text-zinc-400">
+                      Shown separately right alongside the Owner card in the Hero section (up to 8 photos). Both Admin and Owner can upload or update anytime.
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <input
+                      ref={scAdminPhotoInputRef}
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      onChange={handleAdminFilesSelected}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      disabled={scAdminUploading || scAdminPhotos.length >= 8}
+                      onClick={() => scAdminPhotoInputRef.current?.click()}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-orange-500 px-3.5 text-xs font-bold text-white shadow-sm hover:bg-orange-400 disabled:opacity-50"
+                    >
+                      {scAdminUploading ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <ImagePlus className="h-3.5 w-3.5" />
+                      )}
+                      <span>{scAdminUploading ? 'Uploading...' : 'Upload Admin Photo'}</span>
+                    </button>
+
+                    {scAdminPhotos.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setScAdminPhotos([]);
+                          setScMsg({ type: 'ok', text: 'Admin photos cleared. Click Save Showcase to apply.' });
+                        }}
+                        className="inline-flex h-9 items-center gap-1 rounded-lg border border-red-500/30 bg-red-500/10 px-3 text-xs font-semibold text-red-600 hover:bg-red-500/20 dark:text-red-400"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>Clear All</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Admin Display Name (defaults to account display name) */}
+                <div className="mt-3.5">
+                  <label className="mb-1 block text-[11px] font-semibold text-zinc-600 dark:text-zinc-400">
+                    Admin Name (shown with glowing signature style)
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={48}
+                    value={scAdminName}
+                    onChange={(e) => setScAdminName(e.target.value)}
+                    placeholder={adminDisplayName || 'Enter admin account name...'}
+                    className="h-9 w-full rounded-lg border border-zinc-300 bg-white px-3 text-xs font-semibold text-zinc-900 focus:border-orange-500 focus:outline-none dark:border-white/10 dark:bg-[#17171F] dark:text-white sm:max-w-sm"
+                  />
+                </div>
+
+                {/* Add Admin Photo by Direct URL */}
+                <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+                  <input
+                    type="url"
+                    value={scAdminUrlInput}
+                    onChange={(e) => setScAdminUrlInput(e.target.value)}
+                    placeholder="Or paste direct admin image URL (https://...)"
+                    className="h-9 flex-1 rounded-lg border border-zinc-300 bg-white px-3 text-xs text-zinc-900 focus:border-orange-500 focus:outline-none dark:border-white/10 dark:bg-[#17171F] dark:text-white"
+                  />
+                  <button
+                    type="button"
+                    disabled={!scAdminUrlInput.trim() || scAdminPhotos.length >= 8}
+                    onClick={handleAddAdminPhotoUrl}
+                    className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-zinc-300 bg-white px-3.5 text-xs font-semibold text-zinc-800 hover:border-orange-500 hover:text-orange-500 disabled:opacity-40 dark:border-white/10 dark:bg-[#17171F] dark:text-zinc-200"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Add URL</span>
+                  </button>
+                </div>
+
+                {/* Admin Photo Cards Grid */}
+                {scAdminPhotos.length === 0 ? (
+                  <div className="mt-4 rounded-xl border border-dashed border-zinc-300 bg-white/50 px-4 py-7 text-center text-xs text-zinc-500 dark:border-white/10 dark:bg-black/20 dark:text-zinc-400">
+                    No admin photo uploaded yet. Upload from device or paste an image link above.
+                  </div>
+                ) : (
+                  <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
+                    {scAdminPhotos.map((src, idx) => (
+                      <div
+                        key={`adm-${idx}-${src.slice(0, 28)}`}
+                        className="group relative overflow-hidden rounded-xl border border-zinc-200 bg-zinc-900 dark:border-white/10"
+                      >
+                        <div className="aspect-[3/4] w-full overflow-hidden">
+                          <img
+                            src={src}
+                            alt={`${scAdminName || 'Admin'} photo ${idx + 1}`}
+                            className="h-full w-full object-cover object-top"
+                          />
+                        </div>
+                        <div className="flex items-center justify-between gap-1 bg-black/80 px-2 py-1.5 text-[11px] text-white">
+                          <span className="font-bold tabular-nums text-orange-400">#{idx + 1}</span>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              onClick={() => handleMoveAdminPhoto(idx, -1)}
+                              title="Move Left"
+                              className="flex h-6 w-6 items-center justify-center rounded bg-white/10 text-zinc-200 hover:bg-white/20 disabled:opacity-30"
+                            >
+                              <ArrowLeft className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === scAdminPhotos.length - 1}
+                              onClick={() => handleMoveAdminPhoto(idx, 1)}
+                              title="Move Right"
+                              className="flex h-6 w-6 items-center justify-center rounded bg-white/10 text-zinc-200 hover:bg-white/20 disabled:opacity-30"
+                            >
+                              <ArrowRight className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setScAdminPhotos((prev) => prev.filter((_, i) => i !== idx));
+                                setScMsg({
+                                  type: 'ok',
+                                  text: `Removed admin photo #${idx + 1}. Click "Save Showcase" to update live.`,
+                                });
+                              }}
+                              title="Delete admin photo"
+                              aria-label={`Delete admin photo ${idx + 1}`}
+                              className="flex h-6 w-6 items-center justify-center rounded bg-red-500/80 text-white hover:bg-red-500"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Direct Intro Music Link (Owner only) */}
+              {isOwner && (
               <div className="rounded-xl border border-zinc-200 bg-zinc-50/80 p-4 sm:p-5 dark:border-white/[0.08] dark:bg-[#14141C]">
                 <div className="flex items-start gap-2.5">
                   <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-orange-500/15 text-orange-500">
@@ -2560,6 +2841,7 @@ export function AdminModal({
                   </div>
                 </div>
               </div>
+              )}
 
               {/* Save / Preview Footer */}
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-200/80 pt-4 dark:border-white/[0.08]">
@@ -2595,7 +2877,7 @@ export function AdminModal({
 
                   <button
                     type="button"
-                    disabled={scSaving || scUploading}
+                    disabled={scSaving || scUploading || scAdminUploading}
                     onClick={handleSaveShowcaseSubmit}
                     className="inline-flex h-10 items-center gap-2 rounded-lg bg-orange-500 px-5 text-xs font-bold text-white shadow-md shadow-orange-500/25 hover:bg-orange-400 disabled:opacity-50"
                   >
