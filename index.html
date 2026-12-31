@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en" class="dark" data-accent="crimson">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      (function () {
+        try {
+          var desc = Object.getOwnPropertyDescriptor(window, 'fetch');
+          if (desc && desc.configurable && desc.get && !desc.set) {
+            var currentFetch = desc.get;
+            Object.defineProperty(window, 'fetch', {
+              configurable: true,
+              enumerable: desc.enumerable,
+              get: currentFetch,
+              set: function () {
+                // Ignore extension attempts to overwrite getter-only window.fetch
+              },
+            });
+          }
+        } catch (e) {}
+
+        window.addEventListener(
+          'error',
+          function (ev) {
+            var isExt = typeof ev.filename === 'string' && ev.filename.indexOf('chrome-extension://') === 0;
+            var isFetchSetter =
+              typeof ev.message === 'string' && ev.message.indexOf('Cannot set property fetch of #<Window>') !== -1;
+            if (isExt && isFetchSetter) {
+              ev.preventDefault();
+              ev.stopImmediatePropagation();
+            }
+          },
+          true
+        );
+      })();
+    </script>
+    <title>Game AOV</title>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
+    <link rel="shortcut icon" type="image/png" href="/pwa-192x192.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <meta name="theme-color" content="#07070A" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Game AOV" />
+    <meta name="author" content="Alif Islam" />
+    <meta
+      name="description"
+      content="Game AOV — Discover and browse PC games with featured spotlights, smart search, size filters, franchise collections, saved lists, and direct download mirrors."
+    />
+    <meta property="og:site_name" content="Game AOV" />
+    <meta property="og:title" content="Game AOV" />
+    <meta
+      property="og:description"
+      content="Game AOV — Discover and browse PC games with featured spotlights, smart search, size filters, franchise collections, saved lists, and direct download mirrors."
+    />
+    <meta property="og:image" content="https://i.ibb.co.com/VpCgY2xr/photo-2026-12-30-23-34-24-Photoroom.png" />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:image" content="https://i.ibb.co.com/VpCgY2xr/photo-2026-12-30-23-34-24-Photoroom.png" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebSite",
+        "name": "Game AOV",
+        "publisher": {
+          "@type": "Organization",
+          "name": "Game AOV",
+          "logo": {
+            "@type": "ImageObject",
+            "url": "https://i.ibb.co.com/VpCgY2xr/photo-2026-12-30-23-34-24-Photoroom.png"
+          }
+        }
+      }
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Cairo:wght@500;600;700;800&family=Dancing+Script:wght@600;700&family=Noto+Sans+SC:wght@400;500;600;700;900&family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body class="bg-white text-zinc-900 dark:bg-[#07070A] dark:text-zinc-100 antialiased selection:bg-orange-500/35 selection:text-white">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

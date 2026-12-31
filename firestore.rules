@@ -1,0 +1,201 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Hardcoded main Owner account (cannot be removed or modified by delegated admins)
+    function isOwner() {
+      return request.auth != null
+        && request.auth.token.email == 'alifislammollik@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    // Owner OR dynamically allowed delegated Admin email (managed by Owner in adminEmails)
+    function isAdmin() {
+      return isOwner() || (
+        request.auth != null
+        && request.auth.token.email is string
+        && request.auth.token.email_verified == true
+        && exists(/databases/$(database)/documents/adminEmails/$(request.auth.token.email.lower()))
+        && get(/databases/$(database)/documents/adminEmails/$(request.auth.token.email.lower())).data.enabled == true
+      );
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // Uploaded / edited games — everyone can read, only admin can write or delete
+    match /games/{gameId} {
+      allow read: if true;
+      allow create, update, delete: if isAdmin();
+    }
+
+    // Tombstones for deleted games — everyone can read, only admin can manage
+    match /deletedGames/{gameId} {
+      allow read: if true;
+      allow create, update, delete: if isAdmin();
+    }
+
+    // Game descriptions & PC system requirements — everyone can read, only admin can write/update
+    match /gameDetails/{gameId} {
+      allow read: if true;
+      allow create, update, delete: if isAdmin();
+    }
+
+    // Per-account saved library — strictly private to the owning user
+    match /users/{uid} {
+      allow read, create, update, delete: if isSignedIn() && request.auth.uid == uid;
+    }
+
+    // Public game engagement counters (downloads, likesCount, ratingSum, ratingCount)
+    match /gameStats/{gameId} {
+      allow read: if true;
+      allow create, update: if request.resource.data.keys().hasOnly([
+        'gameId', 'downloads', 'likesCount', 'ratingSum', 'ratingCount', 'updatedAt'
+      ]);
+      allow delete: if isAdmin();
+
+      // One like doc per signed-in user
+      match /likes/{uid} {
+        allow read: if true;
+        allow create, delete: if isSignedIn() && request.auth.uid == uid;
+      }
+
+      // One rating doc (1..5) per signed-in user
+      match /ratings/{uid} {
+        allow read: if true;
+        allow create, update: if isSignedIn()
+          && request.auth.uid == uid
+          && request.resource.data.value is int
+          && request.resource.data.value >= 1
+          && request.resource.data.value <= 5;
+        allow delete: if isSignedIn() && request.auth.uid == uid;
+      }
+
+      // Download cooldown records (account key u_<uid> or device key d_<deviceId>)
+      match /dlLog/{actorKey} {
+        allow read: if true;
+        allow create, update: if request.resource.data.lastAt is number;
+        allow delete: if isAdmin();
+      }
+    }
+
+    // Game comments & nested replies — public read, signed-in post/like, owner/admin delete
+    match /gameComments/{commentId} {
+      allow read: if true;
+      allow create: if isSignedIn()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.text is string
+        && request.resource.data.text.size() >= 1
+        && request.resource.data.text.size() <= 1000;
+      allow update: if isSignedIn()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likedBy', 'likesCount']);
+      allow delete: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+    }
+
+    // User game reports — anyone can submit, only admin can read, resolve, or delete
+    match /gameReports/{reportId} {
+      allow create: if request.resource.data.gameId is number
+        && request.resource.data.reason is string
+        && request.resource.data.reason.size() <= 120
+        && (!('note' in request.resource.data) || (request.resource.data.note is string && request.resource.data.note.size() <= 600));
+      allow read, update, delete: if isAdmin();
+    }
+
+    // Admin-only integration secrets vault (delegated admins can read for uploads; only Owner can change/delete)
+    match /adminSecrets/{secretId} {
+      allow read: if isAdmin();
+      allow create, update: if isOwner()
+        && request.resource.data.keys().hasOnly([
+          'archiveAccessKey',
+          'archiveSecretKey',
+          'imgbbApiKey',
+          'geminiApiKey',
+          'updatedAt'
+        ])
+        && (!('archiveAccessKey' in request.resource.data) || (request.resource.data.archiveAccessKey is string && request.resource.data.archiveAccessKey.size() <= 256))
+        && (!('archiveSecretKey' in request.resource.data) || (request.resource.data.archiveSecretKey is string && request.resource.data.archiveSecretKey.size() <= 256))
+        && (!('imgbbApiKey' in request.resource.data) || (request.resource.data.imgbbApiKey is string && request.resource.data.imgbbApiKey.size() <= 256))
+        && (!('geminiApiKey' in request.resource.data) || (request.resource.data.geminiApiKey is string && request.resource.data.geminiApiKey.size() <= 256))
+        && (!('updatedAt' in request.resource.data) || request.resource.data.updatedAt is string);
+      allow delete: if isOwner();
+    }
+
+    // Protected download mirrors for premium paid games
+    // Readable only by Admin or a user whose unlock doc exists at premiumUnlocks/{uid}_{gameId}
+    match /gameLinks/{gameId} {
+      allow read: if isAdmin() || (
+        isSignedIn() && exists(/databases/$(database)/documents/premiumUnlocks/$(request.auth.uid + '_' + gameId))
+      );
+      allow create, update, delete: if isAdmin();
+    }
+
+    // Manual payment proof submissions (user creates own pending request; admin reviews/approves)
+    match /paymentRequests/{requestId} {
+      allow create: if isSignedIn()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.gameId is number
+        && request.resource.data.transactionId is string
+        && request.resource.data.transactionId.size() >= 1
+        && request.resource.data.transactionId.size() <= 120
+        && (!('screenshotUrl' in request.resource.data) || (request.resource.data.screenshotUrl is string && request.resource.data.screenshotUrl.size() <= 270000))
+        && (!('note' in request.resource.data) || (request.resource.data.note is string && request.resource.data.note.size() <= 400));
+      allow read: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow update, delete: if isAdmin();
+    }
+
+    // Approved premium unlocks — created/managed strictly by Admin, readable by owning user
+    match /premiumUnlocks/{unlockId} {
+      allow read: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create, update, delete: if isAdmin();
+    }
+
+    // Real-time user notifications (unlock / payment status)
+    match /userNotifications/{notifId} {
+      allow read: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || (
+        isSignedIn()
+        && resource.data.uid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read'])
+      );
+    }
+
+    // Delegated admin email allowlist (strictly managed by Owner; Owner email is immutable)
+    match /adminEmails/{email} {
+      allow read: if isOwner() || (
+        isSignedIn()
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == email
+      );
+      allow create, update, delete: if isOwner() && email != 'alifislammollik@gmail.com';
+    }
+
+    // Owner automation scheduler config (admins can read & advance nextDueAt during catch-up only)
+    match /automationConfig/{configId} {
+      allow read: if isAdmin();
+      allow create, delete: if isOwner();
+      allow update: if isOwner() || (
+        isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastGeneratedAt', 'nextDueAt'])
+      );
+    }
+
+    // Admin task & approval inbox
+    match /adminTasks/{taskId} {
+      allow read: if isAdmin();
+      allow create: if isOwner() || (isAdmin() && request.resource.data.source == 'auto');
+      allow update: if isOwner() || (
+        isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'handledBy', 'handledAt', 'resolutionNote'])
+      );
+      allow delete: if isOwner();
+    }
+
+    // Deny everything else by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

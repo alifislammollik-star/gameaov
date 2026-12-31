@@ -1,0 +1,8 @@
+{
+  "name": "Game AOV by Alif Islam",
+  "description": "Browse PC games from the live cloud catalogue with instant search, size filters, sorting, franchise collections, bookmarks, community ratings, and direct download mirrors.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
