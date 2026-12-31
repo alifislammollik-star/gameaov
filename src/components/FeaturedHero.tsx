@@ -412,15 +412,17 @@ export function FeaturedHero({
 
       {/* Main Content Stage — Mobile: Creator (start) + Game Deck (end) on top, Copy below; Tablet: stacked left + deck right; Desktop: full 3-column spotlight */}
       <div
-        className={`relative z-10 grid min-h-[320px] items-center gap-x-3 gap-y-5 p-4 pb-14 sm:min-h-[360px] sm:gap-x-6 sm:p-7 sm:pb-14 md:gap-x-0 md:gap-y-4 md:items-stretch lg:min-h-[430px] lg:gap-y-0 lg:py-9 lg:ps-9 lg:pe-4 xl:ps-11 xl:pe-6 ${
+        className={`relative z-10 grid min-h-[320px] items-center gap-x-2 gap-y-5 p-3.5 pb-14 sm:min-h-[360px] sm:gap-x-6 sm:p-7 sm:pb-14 md:gap-x-0 md:gap-y-4 md:items-stretch lg:min-h-[430px] lg:gap-y-0 lg:py-9 lg:ps-9 lg:pe-4 xl:ps-11 xl:pe-6 ${
           hasAnyPortrait
-            ? 'grid-cols-2 md:grid-cols-[minmax(0,48%)_minmax(0,52%)] lg:grid-cols-[auto_minmax(0,1fr)_minmax(0,45%)] lg:gap-x-6 xl:grid-cols-[auto_minmax(0,1fr)_minmax(0,50%)] xl:gap-x-7'
+            ? creatorCount > 0 && adminCount > 0
+              ? 'grid-cols-[minmax(0,54%)_minmax(0,46%)] md:grid-cols-[minmax(0,48%)_minmax(0,52%)] lg:grid-cols-[auto_minmax(0,1fr)_minmax(0,45%)] lg:gap-x-6 xl:grid-cols-[auto_minmax(0,1fr)_minmax(0,50%)] xl:gap-x-7'
+              : 'grid-cols-2 md:grid-cols-[minmax(0,48%)_minmax(0,52%)] lg:grid-cols-[auto_minmax(0,1fr)_minmax(0,45%)] lg:gap-x-6 xl:grid-cols-[auto_minmax(0,1fr)_minmax(0,50%)] xl:gap-x-7'
             : 'grid-cols-1 md:grid-cols-[minmax(0,48%)_minmax(0,52%)] lg:grid-cols-[minmax(0,49%)_minmax(0,51%)] xl:grid-cols-[minmax(0,46%)_minmax(0,54%)]'
         }`}
       >
         {/* Creator & Separate Admin Portrait Showcase */}
         {hasAnyPortrait && (
-          <div className="relative z-30 flex items-end justify-center gap-2.5 sm:gap-3.5 md:col-start-1 md:row-start-1 md:justify-start md:self-end lg:col-start-1 lg:row-start-1 lg:self-center">
+          <div className="relative z-30 flex min-w-0 items-end justify-center gap-2 sm:gap-3 md:col-start-1 md:row-start-1 md:justify-start md:self-end lg:col-start-1 lg:row-start-1 lg:gap-3.5 lg:self-center">
             {creatorCount > 0 && (
           <div
             className="creator-float-gentle relative z-30 shrink-0 select-none"
@@ -443,7 +445,7 @@ export function FeaturedHero({
                 {creatorCount > 2 && (
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 overflow-hidden rounded-[18px] border border-orange-500/45 bg-[#08080e] opacity-75 shadow-xl transition-transform duration-700 ease-[cubic-bezier(0.22,1.15,0.36,1)]"
+                    className="pointer-events-none absolute inset-0 hidden overflow-hidden rounded-[18px] border border-orange-500/45 bg-[#08080e] opacity-75 shadow-xl transition-transform duration-700 ease-[cubic-bezier(0.22,1.15,0.36,1)] sm:block"
                     style={{
                       transform:
                         safeCreatorIdx % 2 === 0
@@ -462,7 +464,7 @@ export function FeaturedHero({
                 )}
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-0 overflow-hidden rounded-[18px] border border-orange-400/60 bg-[#08080e] opacity-90 shadow-xl transition-transform duration-700 ease-[cubic-bezier(0.22,1.15,0.36,1)]"
+                  className="pointer-events-none absolute inset-0 hidden overflow-hidden rounded-[18px] border border-orange-400/60 bg-[#08080e] opacity-90 shadow-xl transition-transform duration-700 ease-[cubic-bezier(0.22,1.15,0.36,1)] sm:block"
                   style={{
                     transform:
                       safeCreatorIdx % 2 === 0
@@ -518,9 +520,11 @@ export function FeaturedHero({
                   ? 'transform 110ms ease-out'
                   : 'transform 420ms cubic-bezier(0.22, 1, 0.36, 1)',
               }}
-              className={`group/creator relative block h-[160px] w-[120px] touch-pan-y overflow-hidden rounded-[18px] p-[1.5px] shadow-[0_18px_42px_-14px_rgba(var(--gv-accent-rgb),0.46),0_12px_28px_-10px_rgba(0,0,0,0.92)] active:scale-95 sm:h-[210px] sm:w-[158px] md:h-[192px] md:w-[144px] lg:h-[256px] lg:w-[190px] xl:h-[282px] xl:w-[210px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 ${
-                creatorFx?.cls ?? ''
-              }`}
+              className={`group/creator relative block touch-pan-y overflow-hidden rounded-[16px] p-[1.5px] shadow-[0_18px_42px_-14px_rgba(var(--gv-accent-rgb),0.46),0_12px_28px_-10px_rgba(0,0,0,0.92)] active:scale-95 sm:rounded-[18px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 ${
+                adminCount > 0
+                  ? 'h-[106px] w-[78px] min-[400px]:h-[120px] min-[400px]:w-[88px] sm:h-[168px] sm:w-[126px] md:h-[192px] md:w-[144px] lg:h-[256px] lg:w-[190px] xl:h-[282px] xl:w-[210px]'
+                  : 'h-[160px] w-[120px] sm:h-[210px] sm:w-[158px] md:h-[192px] md:w-[144px] lg:h-[256px] lg:w-[190px] xl:h-[282px] xl:w-[210px]'
+              } ${creatorFx?.cls ?? ''}`}
             >
               {/* Silky slow theme-matched metallic shimmer rim */}
               <span aria-hidden="true" className="creator-energy-spin pointer-events-none" />
@@ -598,10 +602,14 @@ export function FeaturedHero({
                 />
 
                 {/* Bottom Scrim + Glowing Theme-Matched Handwriting Alif Islam Signature */}
-                <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#050508] via-[#050508]/85 to-transparent px-2.5 pt-8 pb-2 text-start sm:px-3 sm:pt-10 sm:pb-2.5">
+                <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#050508] via-[#050508]/85 to-transparent px-1.5 pt-6 pb-1.5 text-start sm:px-3 sm:pt-10 sm:pb-2.5">
                   <span
                     dir="ltr"
-                    className="alif-name-on-dark font-signature inline-block whitespace-nowrap text-[18px] font-bold normal-case sm:text-[23px] lg:text-[25px]"
+                    className={`alif-name-on-dark font-signature inline-block whitespace-nowrap font-bold normal-case ${
+                      adminCount > 0
+                        ? 'text-[12px] min-[400px]:text-[13.5px] sm:text-[19px] md:text-[21px] lg:text-[25px]'
+                        : 'text-[18px] sm:text-[23px] lg:text-[25px]'
+                    }`}
                   >
                     Alif Islam
                   </span>
@@ -678,7 +686,7 @@ export function FeaturedHero({
                 {adminCount > 1 && (
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 overflow-hidden rounded-[16px] border border-orange-400/50 bg-[#08080e] opacity-85 shadow-lg transition-transform duration-700 ease-[cubic-bezier(0.22,1.15,0.36,1)]"
+                    className="pointer-events-none absolute inset-0 hidden overflow-hidden rounded-[16px] border border-orange-400/50 bg-[#08080e] opacity-85 shadow-lg transition-transform duration-700 ease-[cubic-bezier(0.22,1.15,0.36,1)] sm:block"
                     style={{
                       transform:
                         safeAdminIdx % 2 === 0
@@ -705,9 +713,9 @@ export function FeaturedHero({
                   }}
                   aria-label={`${displayAdminName} admin portrait`}
                   title={adminCount > 1 ? 'Tap to view next admin photo' : displayAdminName}
-                  className={`group/adm relative block overflow-hidden rounded-[16px] p-[1.5px] shadow-[0_14px_34px_-12px_rgba(var(--gv-accent-rgb),0.45),0_10px_24px_-10px_rgba(0,0,0,0.9)] transition-transform duration-300 hover:-translate-y-1 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 ${
+                  className={`group/adm relative block overflow-hidden rounded-[14px] p-[1.5px] shadow-[0_14px_34px_-12px_rgba(var(--gv-accent-rgb),0.45),0_10px_24px_-10px_rgba(0,0,0,0.9)] transition-transform duration-300 hover:-translate-y-1 active:scale-95 sm:rounded-[16px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 ${
                     creatorCount > 0
-                      ? 'h-[112px] w-[84px] sm:h-[154px] sm:w-[116px] md:h-[144px] md:w-[108px] lg:h-[188px] lg:w-[140px] xl:h-[212px] xl:w-[158px]'
+                      ? 'h-[86px] w-[62px] min-[400px]:h-[98px] min-[400px]:w-[72px] sm:h-[132px] sm:w-[98px] md:h-[144px] md:w-[108px] lg:h-[188px] lg:w-[140px] xl:h-[212px] xl:w-[158px]'
                       : 'h-[160px] w-[120px] sm:h-[210px] sm:w-[158px] md:h-[192px] md:w-[144px] lg:h-[256px] lg:w-[190px] xl:h-[282px] xl:w-[210px]'
                   }`}
                 >
@@ -758,10 +766,10 @@ export function FeaturedHero({
                     />
 
                     {/* Bottom Scrim + Matching Glowing Signature Name */}
-                    <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#050508] via-[#050508]/85 to-transparent px-2 pt-7 pb-1.5 text-start sm:px-2.5 sm:pt-9 sm:pb-2">
+                    <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#050508] via-[#050508]/85 to-transparent px-1.5 pt-5 pb-1 text-start sm:px-2.5 sm:pt-9 sm:pb-2">
                       <span
                         dir="ltr"
-                        className="alif-name-on-dark font-signature block truncate whitespace-nowrap text-[14px] font-bold normal-case sm:text-[17px] lg:text-[19px]"
+                        className="alif-name-on-dark font-signature block truncate whitespace-nowrap text-[10.5px] font-bold normal-case min-[400px]:text-[12px] sm:text-[15.5px] md:text-[17px] lg:text-[19px]"
                       >
                         {displayAdminName}
                       </span>
@@ -797,7 +805,7 @@ export function FeaturedHero({
         {/* Spotlight Game Copy & Actions */}
         <div
           className={`relative z-30 flex min-w-0 flex-col items-start md:pe-4 lg:pe-2 ${
-            creatorCount > 0
+            hasAnyPortrait
               ? 'col-span-2 row-start-2 md:col-span-1 md:col-start-1 md:row-start-2 md:self-start lg:col-start-2 lg:row-start-1 lg:self-center'
               : 'row-start-2 md:col-start-1 md:row-start-1 md:self-center'
           }`}
@@ -908,7 +916,7 @@ export function FeaturedHero({
         {/* Interactive 3D Playable Card Deck — Visible on mobile next to Creator portrait & full-size on desktop */}
         <div
           className={`relative z-20 flex w-full select-none items-center justify-center touch-pan-y md:touch-none [--deck-x1:20px] [--deck-x2:38px] sm:[--deck-x1:52px] sm:[--deck-x2:88px] md:px-4 md:[--deck-x1:92px] md:[--deck-x2:156px] lg:px-4 lg:[--deck-x1:100px] lg:[--deck-x2:170px] xl:px-6 xl:[--deck-x1:124px] xl:[--deck-x2:214px] ${
-            creatorCount > 0
+            hasAnyPortrait
               ? 'col-start-2 row-start-1 md:col-start-2 md:row-start-1 md:row-span-2 md:self-center lg:col-start-3 lg:row-start-1 lg:row-span-1'
               : 'row-start-1 md:col-start-2 md:row-start-1 md:self-center'
           } ${isDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
