@@ -1,4 +1,4 @@
-import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { doc, getDoc, onSnapshot, setDoc, type Unsubscribe } from 'firebase/firestore';
 import { db } from './firebase';
 
 export interface ShowcaseConfig {
@@ -79,4 +79,26 @@ export async function saveShowcaseConfig(cfg: ShowcaseConfig): Promise<ShowcaseC
   await setDoc(doc(db, 'gameDetails', SHOWCASE_DOC_ID), payload);
   writeCachedShowcaseConfig(payload);
   return payload;
+}
+
+/**
+ * Real-time listener for site showcase photos (Owner + separate Admin) and intro music
+ * so every browser and user sees updates immediately without waiting for catalog cache expiry.
+ */
+export function subscribeShowcaseConfig(
+  onChange: (cfg: ShowcaseConfig) => void
+): Unsubscribe {
+  return onSnapshot(
+    doc(db, 'gameDetails', SHOWCASE_DOC_ID),
+    (snap) => {
+      const clean = snap.exists()
+        ? sanitizeConfig(snap.data())
+        : { ...EMPTY_SHOWCASE_CONFIG };
+      writeCachedShowcaseConfig(clean);
+      onChange(clean);
+    },
+    () => {
+      // Fall back to cached config silently if offline
+    }
+  );
 }

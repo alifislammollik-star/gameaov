@@ -59,9 +59,9 @@ import {
   type UserProfile,
 } from './lib/community';
 import {
-  loadShowcaseConfig,
   readCachedShowcaseConfig,
   saveShowcaseConfig,
+  subscribeShowcaseConfig,
   type ShowcaseConfig,
 } from './lib/showcase';
 import { syncSitemapIndexDoc } from './lib/sitemapSync';
@@ -628,6 +628,16 @@ export default function App() {
       }
     }
 
+    // Always sync live showcase photos (Owner + Admin) & payment config even when catalog cache is fresh
+    const unsubShowcase = subscribeShowcaseConfig((cfg) => {
+      if (active) setShowcaseConfig(cfg);
+    });
+    loadPaymentConfig()
+      .then((cfg) => {
+        if (active) setPaymentMethods(cfg.methods);
+      })
+      .catch(() => {});
+
     // Always load lightweight community stats (downloads/likes/ratings) even when catalog cache is fresh
     loadAllGameStatsSummary()
       .then((statsSummary) => {
@@ -638,7 +648,10 @@ export default function App() {
       .catch(() => {});
 
     if (cacheIsFresh) {
-      return;
+      return () => {
+        active = false;
+        unsubShowcase();
+      };
     }
 
     const loadCatalog = async () => {
@@ -647,14 +660,8 @@ export default function App() {
       }
       setGamesLoadError(null);
       try {
-        const [snap, statsSummary] = await Promise.all([
-          getDocs(collection(db, 'games')),
-          loadAllGameStatsSummary().catch(() => ({} as Record<number, GameStatsSummary>)),
-        ]);
+        const snap = await getDocs(collection(db, 'games'));
         if (!active) return;
-
-        setStatsMap(statsSummary);
-        setRankingStatsMap(statsSummary);
 
         const nextEntries: { game: Game; serial: number }[] = [];
         const embeddedDetails: Record<number, GameDetails> = {};
@@ -709,19 +716,10 @@ export default function App() {
     };
 
     loadCatalog();
-    loadShowcaseConfig()
-      .then((cfg) => {
-        if (active) setShowcaseConfig(cfg);
-      })
-      .catch(() => {});
-    loadPaymentConfig()
-      .then((cfg) => {
-        if (active) setPaymentMethods(cfg.methods);
-      })
-      .catch(() => {});
 
     return () => {
       active = false;
+      unsubShowcase();
     };
   }, [retryTick, writeCatalogCache]);
 
