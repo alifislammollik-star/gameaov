@@ -809,55 +809,195 @@ function resolveCanonicalOrigin(url: URL): string {
   return url.origin || SITE_FALLBACK_ORIGIN;
 }
 
+const FIRESTORE_DB_PATH = `projects/${FIRESTORE_PROJECT_ID}/databases/(default)`;
+const FIRESTORE_LISTEN_URL = 'https://firestore.googleapis.com/google.firestore.v1.Firestore/Listen/channel';
+
+function parseWebChannelDoc(raw: string): { found: boolean; doc: FirestoreDocument | null } {
+  let idx = 0;
+  let doc: FirestoreDocument | null = null;
+  let sawTargetTerminal = false;
+  while (idx < raw.length) {
+    const nl = raw.indexOf('\n', idx);
+    if (nl === -1) break;
+    const len = parseInt(raw.slice(idx, nl).trim(), 10);
+    if (!Number.isFinite(len) || len <= 0) break;
+    if (nl + 1 + len > raw.length) break;
+    const chunk = raw.slice(nl + 1, nl + 1 + len);
+    idx = nl + 1 + len;
+    try {
+      const arr = JSON.parse(chunk) as unknown[];
+      for (const item of arr) {
+        const payload = (item as [number, Record<string, unknown>[]])?.[1]?.[0];
+        if (!payload || typeof payload !== 'object') continue;
+        const dc = payload.documentChange as { document?: FirestoreDocument } | undefined;
+        if (dc?.document) {
+          doc = dc.document;
+        }
+        const tc = payload.targetChange as { targetChangeType?: string } | undefined;
+        if (tc?.targetChangeType === 'CURRENT' || tc?.targetChangeType === 'NO_CHANGE') {
+          sawTargetTerminal = true;
+        }
+      }
+    } catch {
+      // Ignore partial/malformed frame
+    }
+  }
+  return { found: sawTargetTerminal || doc !== null, doc };
+}
+
+async function fetchFirestoreDocWebChannel(docPath: string): Promise<FirestoreDocument | null> {
+  const qsOpen = new URLSearchParams({
+    VER: '8',
+    database: FIRESTORE_DB_PATH,
+    RID: String(Math.floor(Math.random() * 90000) + 10000),
+    CVER: '22',
+    'X-HTTP-Session-Id': 'gsessionid',
+    zx: Math.random().toString(36).slice(2, 14),
+    t: '1',
+  });
+  const body = new URLSearchParams({
+    headers: 'X-Goog-Api-Client:gl-js/ fire/11.10.0\r\nContent-Type:text/plain\r\n',
+    count: '1',
+    ofs: '0',
+    req0___data__: JSON.stringify({
+      database: FIRESTORE_DB_PATH,
+      addTarget: {
+        documents: { documents: [`${FIRESTORE_DB_PATH}/documents/${docPath}`] },
+        targetId: 2,
+      },
+    }),
+  });
+
+  const openRes = await fetch(`${FIRESTORE_LISTEN_URL}?${qsOpen.toString()}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString(),
+  });
+  if (!openRes.ok) {
+    throw new Error(`Firestore WebChannel open HTTP ${openRes.status}`);
+  }
+  const gsessionid = openRes.headers.get('x-http-session-id') || '';
+  const openText = await openRes.text();
+  const cidMatch = openText.match(/\["c","([^"]+)"/);
+  const cid = cidMatch?.[1] || '';
+  if (!cid) {
+    throw new Error('Firestore WebChannel missing session id');
+  }
+
+  const qsStream = new URLSearchParams({
+    VER: '8',
+    database: FIRESTORE_DB_PATH,
+    ...(gsessionid ? { gsessionid } : {}),
+    SID: cid,
+    RID: 'rpc',
+    TYPE: 'xmlhttp',
+    AID: '0',
+    CI: '0',
+    zx: Math.random().toString(36).slice(2, 14),
+    t: '1',
+  });
+
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), 5000);
+  let collected = '';
+  try {
+    const streamRes = await fetch(`${FIRESTORE_LISTEN_URL}?${qsStream.toString()}`, {
+      signal: ac.signal,
+    });
+    if (!streamRes.ok || !streamRes.body) {
+      throw new Error(`Firestore WebChannel stream HTTP ${streamRes.status}`);
+    }
+    const reader = streamRes.body.getReader();
+    const decoder = new TextDecoder();
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      collected += decoder.decode(value, { stream: true });
+      if (
+        collected.includes('"CURRENT"') ||
+        collected.includes('"NO_CHANGE"') ||
+        collected.includes('"documentDelete"')
+      ) {
+        const parsed = parseWebChannelDoc(collected);
+        if (parsed.found) {
+          reader.cancel().catch(() => {});
+          return parsed.doc;
+        }
+      }
+    }
+    reader.cancel().catch(() => {});
+  } catch {
+    // Parse whatever complete frames arrived before abort
+  } finally {
+    clearTimeout(timer);
+  }
+
+  return parseWebChannelDoc(collected).doc;
+}
+
+function appendManifestEntries(entries: SitemapEntry[], manifestDoc: FirestoreDocument, origin: string): number {
+  const rawGames = fsString(manifestDoc.fields, 'entries');
+  const rawCollections = fsString(manifestDoc.fields, 'collections');
+  const manifestDate = toIsoDate(fsString(manifestDoc.fields, 'updatedAt') || manifestDoc.updateTime);
+
+  const seenCol = new Set<string>();
+  if (rawCollections) {
+    for (const line of rawCollections.split('\n')) {
+      const slug = line.trim();
+      if (!slug || seenCol.has(slug)) continue;
+      seenCol.add(slug);
+      entries.push({
+        loc: `${origin}/collections/${slug}`,
+        ...(manifestDate ? { lastmod: manifestDate } : {}),
+        changefreq: 'weekly',
+        priority: '0.7',
+      });
+    }
+  }
+
+  const seenGame = new Set<string>();
+  if (rawGames) {
+    for (const line of rawGames.split('\n')) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      const [rawId, rawSlug = '', rawDate = ''] = trimmed.split('|');
+      if (!/^\d+$/.test(rawId) || seenGame.has(rawId)) continue;
+      seenGame.add(rawId);
+      const safeSlug = rawSlug.replace(/[^a-z0-9-]/gi, '').toLowerCase();
+      const path = safeSlug ? `/game/${rawId}-${safeSlug}` : `/game/${rawId}`;
+      const lastmod = toIsoDate(rawDate) || manifestDate;
+      entries.push({
+        loc: `${origin}${path}`,
+        ...(lastmod ? { lastmod } : {}),
+        changefreq: 'weekly',
+        priority: '0.8',
+      });
+    }
+  }
+
+  return seenGame.size;
+}
+
 async function fetchSitemapEntriesFromFirestore(origin: string): Promise<SitemapEntry[]> {
   const entries: SitemapEntry[] = [...coreSitemapEntries(origin)];
 
-  // 1) Try compact 1-read manifest first (protects Firestore read quota)
+  // 1) Primary: Read compact 1-doc manifest via Firestore WebChannel (matches Firebase Web SDK; immune to REST 429)
+  try {
+    const wcDoc = await fetchFirestoreDocWebChannel(`gameDetails/${SITEMAP_INDEX_DOC_ID}`);
+    if (wcDoc) {
+      const count = appendManifestEntries(entries, wcDoc, origin);
+      if (count > 0) return entries;
+    }
+  } catch {
+    // Fall through to REST manifest / full catalogue fallback
+  }
+
+  // 2) Secondary: Try REST manifest
   const manifestRes = await fetch(`${FIRESTORE_BASE}/gameDetails/${SITEMAP_INDEX_DOC_ID}`);
   if (manifestRes.ok) {
     const manifestDoc = (await manifestRes.json()) as FirestoreDocument;
-    const rawGames = fsString(manifestDoc.fields, 'entries');
-    const rawCollections = fsString(manifestDoc.fields, 'collections');
-    const manifestDate = toIsoDate(fsString(manifestDoc.fields, 'updatedAt') || manifestDoc.updateTime);
-
-    const seenCol = new Set<string>();
-    if (rawCollections) {
-      for (const line of rawCollections.split('\n')) {
-        const slug = line.trim();
-        if (!slug || seenCol.has(slug)) continue;
-        seenCol.add(slug);
-        entries.push({
-          loc: `${origin}/collections/${slug}`,
-          ...(manifestDate ? { lastmod: manifestDate } : {}),
-          changefreq: 'weekly',
-          priority: '0.7',
-        });
-      }
-    }
-
-    const seenGame = new Set<string>();
-    if (rawGames) {
-      for (const line of rawGames.split('\n')) {
-        const trimmed = line.trim();
-        if (!trimmed) continue;
-        const [rawId, rawSlug = '', rawDate = ''] = trimmed.split('|');
-        if (!/^\d+$/.test(rawId) || seenGame.has(rawId)) continue;
-        seenGame.add(rawId);
-        const safeSlug = rawSlug.replace(/[^a-z0-9-]/gi, '').toLowerCase();
-        const path = safeSlug ? `/game/${rawId}-${safeSlug}` : `/game/${rawId}`;
-        const lastmod = toIsoDate(rawDate) || manifestDate;
-        entries.push({
-          loc: `${origin}${path}`,
-          ...(lastmod ? { lastmod } : {}),
-          changefreq: 'weekly',
-          priority: '0.8',
-        });
-      }
-    }
-
-    if (seenGame.size > 0) {
-      return entries;
-    }
+    const count = appendManifestEntries(entries, manifestDoc, origin);
+    if (count > 0) return entries;
   } else if (manifestRes.status !== 404) {
     throw new Error(`Firestore manifest HTTP ${manifestRes.status}`);
   }
@@ -1043,28 +1183,37 @@ async function fetchSingleGameForSeo(
     }
   }
 
-  const query = new URLSearchParams();
-  for (const field of [
-    'id',
-    'title',
-    'size',
-    'build',
-    'imageUrl',
-    'genre',
-    'developer',
-    'releaseYear',
-    'description',
-    'isPremium',
-    'price',
-    'currency',
-  ]) {
-    query.append('mask.fieldPaths', field);
+  let doc: FirestoreDocument | null = null;
+  try {
+    doc = await fetchFirestoreDocWebChannel(`games/${encodeURIComponent(gameId)}`);
+  } catch {
+    doc = null;
   }
 
-  const res = await fetch(`${FIRESTORE_BASE}/games/${encodeURIComponent(gameId)}?${query.toString()}`);
-  if (!res.ok) return null;
+  if (!doc) {
+    const query = new URLSearchParams();
+    for (const field of [
+      'id',
+      'title',
+      'size',
+      'build',
+      'imageUrl',
+      'genre',
+      'developer',
+      'releaseYear',
+      'description',
+      'isPremium',
+      'price',
+      'currency',
+    ]) {
+      query.append('mask.fieldPaths', field);
+    }
 
-  const doc = (await res.json()) as FirestoreDocument;
+    const res = await fetch(`${FIRESTORE_BASE}/games/${encodeURIComponent(gameId)}?${query.toString()}`);
+    if (!res.ok) return null;
+    doc = (await res.json()) as FirestoreDocument;
+  }
+
   const title = fsString(doc.fields, 'title');
   if (!title) return null;
 
