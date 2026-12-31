@@ -15,8 +15,8 @@ import {
 } from 'firebase/firestore';
 import { db } from './firebase';
 
-// Standard 30-day rolling cooldown per game per account or device
-export const DOWNLOAD_COOLDOWN_MS = 30 * 24 * 60 * 60 * 1000;
+// 1-hour cooldown per game per account or device to prevent accidental double-clicks while counting real sessions
+export const DOWNLOAD_COOLDOWN_MS = 60 * 60 * 1000;
 const DEVICE_ID_KEY = 'gv_device_id_v1';
 const LOCAL_DL_LOG_KEY = 'gv_dl_cooldown_v1';
 
@@ -259,33 +259,39 @@ export async function recordGameDownload(
   const statsRef = doc(db, 'gameStats', String(gameId));
 
   try {
-    const logSnap = await getDoc(dlLogRef);
-    if (logSnap.exists()) {
-      const lastAt = Number((logSnap.data() as { lastAt?: unknown }).lastAt) || 0;
-      if (now - lastAt < DOWNLOAD_COOLDOWN_MS) {
-        localMap[localKey] = lastAt;
-        writeLocalCooldownMap(localMap);
-        return { counted: false };
+    try {
+      const logSnap = await getDoc(dlLogRef);
+      if (logSnap.exists()) {
+        const lastAt = Number((logSnap.data() as { lastAt?: unknown }).lastAt) || 0;
+        if (now - lastAt < DOWNLOAD_COOLDOWN_MS) {
+          localMap[localKey] = lastAt;
+          writeLocalCooldownMap(localMap);
+          return { counted: false };
+        }
       }
+    } catch {
+      // Do not block counting if dlLog read hits a transient error
     }
 
-    await Promise.all([
-      setDoc(dlLogRef, { lastAt: now, actorKey, updatedAt: new Date(now).toISOString() }),
-      setDoc(
-        statsRef,
-        {
-          gameId,
-          downloads: increment(1),
-          updatedAt: new Date(now).toISOString(),
-        },
-        { merge: true }
-      ),
-    ]);
+    const isoNow = new Date(now).toISOString();
+    await setDoc(
+      statsRef,
+      {
+        gameId,
+        downloads: increment(1),
+        updatedAt: isoNow,
+      },
+      { merge: true }
+    );
+
+    // Record cooldown log in parallel without failing the counter if it errors
+    setDoc(dlLogRef, { lastAt: now, actorKey, updatedAt: isoNow }).catch(() => {});
 
     localMap[localKey] = now;
     writeLocalCooldownMap(localMap);
     return { counted: true };
-  } catch {
+  } catch (err) {
+    console.warn('Could not update game download counter:', err);
     return { counted: false };
   }
 }

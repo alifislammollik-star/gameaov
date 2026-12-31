@@ -430,6 +430,46 @@ export function isErraticQuery(raw: string): boolean {
   return false;
 }
 
+const BENGALI_DIGITS: Record<string, string> = {
+  '০': '0',
+  '১': '1',
+  '২': '2',
+  '৩': '3',
+  '৪': '4',
+  '৫': '5',
+  '৬': '6',
+  '৭': '7',
+  '৮': '8',
+  '৯': '9',
+};
+
+const NUMBER_TO_ROMAN: Record<string, string> = {
+  '1': 'i',
+  '2': 'ii',
+  '3': 'iii',
+  '4': 'iv',
+  '5': 'v',
+  '6': 'vi',
+  '7': 'vii',
+  '8': 'viii',
+  '9': 'ix',
+  '10': 'x',
+};
+
+function preprocessSearchQuery(raw: string): string {
+  return raw
+    .replace(/[০-৯]/g, (d) => BENGALI_DIGITS[d] || d)
+    .replace(/জিবি|জীবি|গিগাবাইট/g, ' gb ')
+    .replace(/এমবি|মেগাবাইট/g, ' mb ')
+    .replace(/টিবি|টেরাবাইট/g, ' tb ')
+    .replace(/জিটিএ/g, ' gta ')
+    .replace(/ফিফা/g, ' fifa ')
+    .replace(/এনএফএস/g, ' nfs ')
+    .replace(/কড/g, ' cod ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 interface ParsedSizeQuery {
   match: (sizeMB: number) => boolean;
   targetMB?: number;
@@ -441,6 +481,57 @@ function toSizeMBValue(num: number, unitRaw: string): number {
   if (unit === 'tb') return num * 1024 * 1024;
   if (unit === 'mb') return num;
   return num * 1024;
+}
+
+function buildUnitSizeMatcher(
+  numStr: string,
+  unitRaw: string,
+  inclusiveUnderOne = false
+): { match: (mb: number) => boolean; targetMB: number } {
+  const num = Number(numStr);
+  const unit = unitRaw.toLowerCase();
+  const hasDecimal = numStr.includes('.');
+  const targetMB = toSizeMBValue(num, unit);
+
+  if (unit === 'gb') {
+    if (hasDecimal) {
+      const tol = 0.25 * 1024;
+      return {
+        match: (mb) => mb > 0 && Math.abs(mb - targetMB) <= tol,
+        targetMB,
+      };
+    }
+    if (num === 1) {
+      // "1gb" / "gta 1": include compact games up to 1.99 GB (when inclusiveUnderOne, e.g. 700 MB – 1.99 GB)
+      // or ~1 GB bucket (0.85 GB – 1.99 GB) for explicit "1gb"
+      const low = inclusiveUnderOne ? 1 : Math.round(0.85 * 1024);
+      const high = 2 * 1024;
+      return {
+        match: (mb) => mb >= low && mb < high,
+        targetMB,
+      };
+    }
+    const low = Math.max(1, num * 1024);
+    const high = (num + 1) * 1024;
+    return {
+      match: (mb) => mb >= low && mb < high,
+      targetMB,
+    };
+  }
+
+  if (unit === 'mb') {
+    const tol = hasDecimal ? 10 : Math.max(50, targetMB * 0.15);
+    return {
+      match: (mb) => mb > 0 && Math.abs(mb - targetMB) <= tol,
+      targetMB,
+    };
+  }
+
+  const tol = 0.1 * 1024 * 1024;
+  return {
+    match: (mb) => mb > 0 && Math.abs(mb - targetMB) <= tol,
+    targetMB,
+  };
 }
 
 function parseSizeSearchQuery(rawQuery: string): ParsedSizeQuery | null {
@@ -491,46 +582,9 @@ function parseSizeSearchQuery(rawQuery: string): ParsedSizeQuery | null {
   // 4. Exact / approximate size: "5gb", "5 gb", "5.7gb", "500mb", "425.3 mb"
   const exactMatch = raw.match(/(?:^|\s)(\d+(?:\.\d+)?)\s*(mb|gb|tb)(?=\s|$)/i);
   if (exactMatch) {
-    const numStr = exactMatch[1];
-    const num = Number(numStr);
-    const unit = exactMatch[2].toLowerCase();
-    const hasDecimal = numStr.includes('.');
-    const targetMB = toSizeMBValue(num, unit);
-
-    if (unit === 'gb') {
-      if (hasDecimal) {
-        // Decimal query like "5.7gb" matches within ±0.25 GB (strictly close to typed decimal)
-        const tol = 0.25 * 1024;
-        return {
-          match: (mb) => mb > 0 && Math.abs(mb - targetMB) <= tol,
-          targetMB,
-          remainingText: raw.replace(exactMatch[0], ' ').trim(),
-        };
-      }
-      // Integer query like "5gb" matches 5.0 GB – 5.99 GB (all 5 GB games) plus exact roundings
-      const low = Math.max(1, num * 1024);
-      const high = (num + 1) * 1024;
-      return {
-        match: (mb) => mb >= low && mb < high,
-        targetMB,
-        remainingText: raw.replace(exactMatch[0], ' ').trim(),
-      };
-    }
-
-    if (unit === 'mb') {
-      const tol = hasDecimal ? 10 : Math.max(50, targetMB * 0.15);
-      return {
-        match: (mb) => mb > 0 && Math.abs(mb - targetMB) <= tol,
-        targetMB,
-        remainingText: raw.replace(exactMatch[0], ' ').trim(),
-      };
-    }
-
-    // TB
-    const tol = 0.1 * 1024 * 1024;
+    const matcher = buildUnitSizeMatcher(exactMatch[1], exactMatch[2]);
     return {
-      match: (mb) => mb > 0 && Math.abs(mb - targetMB) <= tol,
-      targetMB,
+      ...matcher,
       remainingText: raw.replace(exactMatch[0], ' ').trim(),
     };
   }
@@ -546,38 +600,131 @@ function parseSizeSearchQuery(rawQuery: string): ParsedSizeQuery | null {
   return null;
 }
 
+function sortByTargetSize(games: Game[], targetMB?: number): Game[] {
+  if (typeof targetMB === 'number') {
+    return [...games].sort(
+      (a, b) =>
+        Math.abs(resolveSizeMB(a.sizeMB, a.size) - targetMB) -
+          Math.abs(resolveSizeMB(b.sizeMB, b.size) - targetMB) || a.id - b.id
+    );
+  }
+  return [...games].sort(
+    (a, b) =>
+      resolveSizeMB(a.sizeMB, a.size) - resolveSizeMB(b.sizeMB, b.size) || a.id - b.id
+  );
+}
+
 /**
- * Zero-read in-memory typo-tolerant smart search with size filtering, acronym expansion, and ranking.
+ * Matches standalone numeric token in a game's title (never random ID/build digits).
+ */
+function matchesTitleNumberToken(title: string, numStr: string): boolean {
+  const normTitle = normalizeText(title);
+  const words = normTitle.split(' ').filter(Boolean);
+  if (words.includes(numStr)) return true;
+  const roman = NUMBER_TO_ROMAN[numStr];
+  if (roman && words.includes(roman)) return true;
+  return false;
+}
+
+/**
+ * Zero-read in-memory typo-tolerant smart search with size filtering, Bengali digit/unit support,
+ * bare-number title-first -> GB fallback, acronym expansion, and ranking.
  */
 export function smartSearchGames(games: Game[], rawQuery: string): Game[] {
-  const sizeQuery = parseSizeSearchQuery(rawQuery);
-  let pool = games;
+  const cleanedRaw = preprocessSearchQuery(rawQuery);
+  if (!cleanedRaw) return [];
 
+  const sizeQuery = parseSizeSearchQuery(cleanedRaw);
+
+  // Explicit size query (with optional game name, e.g. "3gb", "৩ জিবি", "500mb", "gta 1gb", "gta 500mb")
   if (sizeQuery) {
-    pool = games.filter((g) => sizeQuery.match(resolveSizeMB(g.sizeMB, g.size)));
+    const sizedPool = games.filter((g) => sizeQuery.match(resolveSizeMB(g.sizeMB, g.size)));
     if (!sizeQuery.remainingText) {
-      if (typeof sizeQuery.targetMB === 'number') {
-        const target = sizeQuery.targetMB;
-        return [...pool].sort(
-          (a, b) =>
-            Math.abs(resolveSizeMB(a.sizeMB, a.size) - target) -
-              Math.abs(resolveSizeMB(b.sizeMB, b.size) - target) || a.id - b.id
-        );
+      return sortByTargetSize(sizedPool, sizeQuery.targetMB);
+    }
+    return rankTextMatches(sizedPool, sizeQuery.remainingText);
+  }
+
+  // Case A: Pure bare number query (e.g. "3", "৩", "1", "8", "500", "3.5") with NO unit
+  const pureNumMatch = cleanedRaw.match(/^(\d+(?:\.\d+)?)$/);
+  if (pureNumMatch) {
+    const numStr = pureNumMatch[1];
+    const numVal = Number(numStr);
+    const hasDecimal = numStr.includes('.');
+
+    // 1. Check if any game has this exact number in its TITLE first (ignoring random ID/build)
+    if (!hasDecimal && numVal > 0) {
+      const titleMatches = games.filter((g) => matchesTitleNumberToken(g.title, numStr));
+      if (titleMatches.length > 0) {
+        return [...titleMatches].sort((a, b) => a.id - b.id);
       }
-      return [...pool].sort(
-        (a, b) =>
-          resolveSizeMB(a.sizeMB, a.size) - resolveSizeMB(b.sizeMB, b.size) || a.id - b.id
+    }
+
+    // 2. If no game matches by name, default to GB (since MB was not written)
+    if (numVal > 0 && numVal <= 500) {
+      const gbMatcher = buildUnitSizeMatcher(numStr, 'gb');
+      const gbMatches = games.filter((g) => gbMatcher.match(resolveSizeMB(g.sizeMB, g.size)));
+      if (gbMatches.length > 0) {
+        return sortByTargetSize(gbMatches, gbMatcher.targetMB);
+      }
+      // Friendly fallback for large bare numbers (e.g. "500") where no GB game exists
+      if (numVal >= 100) {
+        const mbMatcher = buildUnitSizeMatcher(numStr, 'mb');
+        const mbMatches = games.filter((g) => mbMatcher.match(resolveSizeMB(g.sizeMB, g.size)));
+        if (mbMatches.length > 0) {
+          return sortByTargetSize(mbMatches, mbMatcher.targetMB);
+        }
+      }
+    }
+
+    return [];
+  }
+
+  // Case B: Game name + trailing bare number (NO unit), e.g. "gta 1", "gta 5", "nfs 3", "জিটিএ ১"
+  const nameAndNumMatch = cleanedRaw.match(/^(.+?)\s+(\d+(?:\.\d+)?)$/);
+  if (nameAndNumMatch) {
+    const namePart = nameAndNumMatch[1].trim();
+    const numStr = nameAndNumMatch[2];
+    const numVal = Number(numStr);
+
+    // Only treat plausible game sizes (<= 250) as size candidates — avoids years like "Cyberpunk 2077"
+    if (namePart && /[a-z]/i.test(namePart) && numVal > 0 && numVal <= 250) {
+      // 1. Strict title matches for "name + number" (e.g. "gta 5" -> Grand Theft Auto V)
+      const nameMatches = rankTextMatches(games, namePart);
+      const strictTitleNumMatches = nameMatches.filter((g) =>
+        matchesTitleNumberToken(g.title, numStr)
       );
+
+      // 2. Games matching "name" within that GB size (default unit is GB when MB is omitted)
+      const gbMatcher = buildUnitSizeMatcher(numStr, 'gb', numVal === 1);
+      const sizedNameMatches = sortByTargetSize(
+        nameMatches.filter((g) => gbMatcher.match(resolveSizeMB(g.sizeMB, g.size))),
+        gbMatcher.targetMB
+      );
+
+      if (strictTitleNumMatches.length > 0 || sizedNameMatches.length > 0) {
+        const seen = new Set<number>();
+        const merged: Game[] = [];
+        for (const g of [...strictTitleNumMatches, ...sizedNameMatches]) {
+          if (!seen.has(g.id)) {
+            seen.add(g.id);
+            merged.push(g);
+          }
+        }
+        return merged;
+      }
     }
   }
 
-  const effectiveQuery = sizeQuery ? sizeQuery.remainingText : rawQuery;
+  return rankTextMatches(games, cleanedRaw);
+}
+
+function rankTextMatches(games: Game[], effectiveQuery: string): Game[] {
   const normalizedQuery = normalizeText(effectiveQuery);
-  if (!normalizedQuery) return pool;
+  if (!normalizedQuery) return games;
 
   const compactQuery = normalizedQuery.replace(/\s+/g, '');
   const tokens = normalizedQuery.split(' ').filter(Boolean);
-  games = pool;
 
   // Expand shorthand aliases (exact + prefix matches so "gt" surfaces GTA immediately)
   const expandedPhrases = new Set<string>();

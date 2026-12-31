@@ -3,6 +3,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   onSnapshot,
   setDoc,
   updateDoc,
@@ -123,6 +124,25 @@ export function subscribeAdminMembers(
       // Ignore quietly if rules haven't been deployed yet
     }
   );
+}
+
+export async function loadAllAdminMembers(): Promise<AdminMember[]> {
+  const snap = await getDocs(collection(db, 'adminEmails'));
+  const list: AdminMember[] = [];
+  snap.forEach((docSnap) => {
+    const d = docSnap.data() as Record<string, unknown>;
+    const email = normalizeEmail(typeof d.email === 'string' ? d.email : docSnap.id);
+    if (!email || email === OWNER_EMAIL.toLowerCase()) return;
+    list.push({
+      email,
+      label: typeof d.label === 'string' ? d.label : 'Admin',
+      enabled: d.enabled !== false,
+      addedBy: typeof d.addedBy === 'string' ? d.addedBy : OWNER_EMAIL,
+      addedAt: typeof d.addedAt === 'string' ? d.addedAt : '',
+    });
+  });
+  list.sort((a, b) => (b.addedAt || '').localeCompare(a.addedAt || ''));
+  return list;
 }
 
 export async function addAdminMember(

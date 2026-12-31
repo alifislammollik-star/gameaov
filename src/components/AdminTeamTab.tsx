@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import {
   Bot,
   Crown,
@@ -12,6 +12,7 @@ import { OWNER_EMAIL } from '../lib/firebase';
 import {
   addAdminMember,
   generateTasksBatch,
+  loadAllAdminMembers,
   removeAdminMember,
   saveAutomationConfig,
   toggleAdminMember,
@@ -24,6 +25,7 @@ interface AdminTeamTabProps {
   members: AdminMember[];
   automationConfig: AutomationConfig;
   allGames: Game[];
+  onMembersChange?: (next: AdminMember[]) => void;
   onAutomationSaved: (cfg: AutomationConfig) => void;
   onToast?: (msg: string, kind?: 'ok' | 'err') => void;
 }
@@ -33,6 +35,7 @@ export function AdminTeamTab({
   members,
   automationConfig,
   allGames,
+  onMembersChange,
   onAutomationSaved,
   onToast,
 }: AdminTeamTabProps) {
@@ -43,6 +46,20 @@ export function AdminTeamTab({
   const [sendingDemo, setSendingDemo] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
+  useEffect(() => {
+    let active = true;
+    loadAllAdminMembers()
+      .then((list) => {
+        if (active) onMembersChange?.(list);
+      })
+      .catch(() => {
+        // Keep current list if offline or rules pending
+      });
+    return () => {
+      active = false;
+    };
+  }, [onMembersChange]);
+
   const handleAdd = async (e: FormEvent) => {
     e.preventDefault();
     const cleaned = newEmail.trim();
@@ -50,11 +67,13 @@ export function AdminTeamTab({
     setAdding(true);
     setStatusMsg(null);
     try {
-      await addAdminMember(cleaned, 'Admin', ownerEmail);
+      const added = await addAdminMember(cleaned, 'Admin', ownerEmail);
+      const next = [added, ...members.filter((m) => m.email !== added.email)];
+      onMembersChange?.(next);
       setNewEmail('');
-      const okText = `${cleaned.toLowerCase()} added!`;
+      const okText = `${added.email} added! Now they can sign in with Google to get Admin access.`;
       setStatusMsg({ kind: 'ok', text: okText });
-      onToast?.(okText, 'ok');
+      onToast?.(`${added.email} added!`, 'ok');
     } catch (err) {
       const raw = err instanceof Error ? err.message : '';
       const msg = /permission|insufficient/i.test(raw)
@@ -70,8 +89,14 @@ export function AdminTeamTab({
   const handleToggleMember = async (m: AdminMember) => {
     setBusyEmail(m.email);
     try {
-      await toggleAdminMember(m.email, !m.enabled);
-      onToast?.(!m.enabled ? `${m.email} enabled` : `${m.email} paused`, 'ok');
+      const nextEnabled = !m.enabled;
+      await toggleAdminMember(m.email, nextEnabled);
+      onMembersChange?.(
+        members.map((item) =>
+          item.email === m.email ? { ...item, enabled: nextEnabled } : item
+        )
+      );
+      onToast?.(nextEnabled ? `${m.email} enabled` : `${m.email} paused`, 'ok');
     } catch (err) {
       onToast?.(err instanceof Error ? err.message : 'Could not update.', 'err');
     } finally {
@@ -83,6 +108,7 @@ export function AdminTeamTab({
     setBusyEmail(m.email);
     try {
       await removeAdminMember(m.email);
+      onMembersChange?.(members.filter((item) => item.email !== m.email));
       onToast?.(`${m.email} removed`, 'ok');
     } catch (err) {
       onToast?.(err instanceof Error ? err.message : 'Could not remove.', 'err');

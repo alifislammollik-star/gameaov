@@ -624,6 +624,15 @@ export default function App() {
       }
     }
 
+    // Always load lightweight community stats (downloads/likes/ratings) even when catalog cache is fresh
+    loadAllGameStatsSummary()
+      .then((statsSummary) => {
+        if (!active) return;
+        setStatsMap(statsSummary);
+        setRankingStatsMap(statsSummary);
+      })
+      .catch(() => {});
+
     if (cacheIsFresh) {
       return;
     }
@@ -2227,6 +2236,7 @@ export default function App() {
           userProfile={userProfile}
           t={t}
           cachedDetails={detailsCache[selectedGame.id]}
+          initialDownloads={statsMap[selectedGame.id]?.downloads ?? 0}
           onLoadDetails={handleLoadDetails}
           onSaveDetails={handleSaveDetails}
           onEditGame={(g, d) => {
@@ -2312,6 +2322,7 @@ export default function App() {
           adminEmail={user?.email || ''}
           isOwner={isOwner}
           adminMembers={adminMembers}
+          onAdminMembersChange={setAdminMembers}
           adminTasks={adminTasks}
           automationConfig={automationConfig}
           onAutomationSaved={(cfg) => setAutomationConfig(cfg)}

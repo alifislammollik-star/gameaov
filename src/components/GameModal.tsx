@@ -53,6 +53,7 @@ interface GameModalProps {
   userProfile: UserProfile | null;
   t: TranslationStrings;
   cachedDetails?: GameDetails | null;
+  initialDownloads?: number;
   onLoadDetails: (gameId: number) => Promise<GameDetails | null>;
   onSaveDetails: (gameId: number, details: GameDetails) => Promise<void>;
   onEditGame: (game: Game, details: GameDetails) => void;
@@ -127,6 +128,7 @@ export function GameModal({
   userProfile,
   t,
   cachedDetails,
+  initialDownloads = 0,
   onLoadDetails,
   onSaveDetails: _onSaveDetails,
   onEditGame,
@@ -148,7 +150,13 @@ export function GameModal({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
-  const [downloadsOverride, setDownloadsOverride] = useState<number | undefined>(undefined);
+  const [downloadsOverride, setDownloadsOverride] = useState<number | undefined>(
+    initialDownloads > 0 ? initialDownloads : undefined
+  );
+  const downloadsRef = useRef<number | undefined>(
+    initialDownloads > 0 ? initialDownloads : undefined
+  );
+  downloadsRef.current = downloadsOverride;
   const [protectedLinks, setProtectedLinks] = useState<DownloadMirror[] | null>(null);
   const [loadingLinks, setLoadingLinks] = useState(false);
   const [userPayRequests, setUserPayRequests] = useState<PaymentRequest[]>([]);
@@ -174,7 +182,7 @@ export function GameModal({
     setCopiedUrl(null);
     setCopiedTitle(false);
     setConfirmDelete(false);
-    setDownloadsOverride(undefined);
+    setDownloadsOverride(initialDownloads > 0 ? initialDownloads : undefined);
     setDetails(cachedDetails ?? buildBaselineDetails(game));
 
     let active = true;
@@ -643,7 +651,9 @@ export function GameModal({
                                 recordGameDownload(game.id, user?.uid)
                                   .then((res) => {
                                     if (res.counted) {
-                                      setDownloadsOverride((prev) => (prev ?? 0) + 1);
+                                      const next = Math.max(downloadsRef.current ?? 0, initialDownloads) + 1;
+                                      downloadsRef.current = next;
+                                      setDownloadsOverride(next);
                                     }
                                   })
                                   .catch(() => {
@@ -773,8 +783,11 @@ export function GameModal({
                 t={t}
                 onRequireAuth={onRequireAuth}
                 onStatsLoaded={(gid, s) => {
-                  setDownloadsOverride(s.downloads);
-                  onStatsUpdated?.(gid, s);
+                  const prev = downloadsRef.current;
+                  const next = typeof prev === 'number' ? Math.max(prev, s.downloads) : s.downloads;
+                  downloadsRef.current = next;
+                  setDownloadsOverride(next);
+                  onStatsUpdated?.(gid, next !== s.downloads ? { ...s, downloads: next } : s);
                 }}
                 onToast={(msg) => onToast(msg, 'ok')}
               />

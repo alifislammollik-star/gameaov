@@ -101,6 +101,7 @@ interface AdminModalProps {
   adminEmail: string;
   isOwner: boolean;
   adminMembers: AdminMember[];
+  onAdminMembersChange?: (next: AdminMember[]) => void;
   adminTasks: AdminTask[];
   automationConfig: AutomationConfig;
   onAutomationSaved: (cfg: AutomationConfig) => void;
@@ -220,6 +221,7 @@ export function AdminModal({
   adminEmail,
   isOwner,
   adminMembers,
+  onAdminMembersChange,
   adminTasks,
   automationConfig,
   onAutomationSaved,
@@ -2212,6 +2214,7 @@ export function AdminModal({
               members={adminMembers}
               automationConfig={automationConfig}
               allGames={allGames}
+              onMembersChange={onAdminMembersChange}
               onAutomationSaved={onAutomationSaved}
               onToast={onToast}
             />
