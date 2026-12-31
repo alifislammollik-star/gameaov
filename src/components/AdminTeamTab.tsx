@@ -52,8 +52,15 @@ export function AdminTeamTab({
       .then((list) => {
         if (active) onMembersChange?.(list);
       })
-      .catch(() => {
-        // Keep current list if offline or rules pending
+      .catch((err) => {
+        if (!active) return;
+        const raw = err instanceof Error ? err.message : '';
+        if (/permission|insufficient/i.test(raw)) {
+          setStatusMsg({
+            kind: 'err',
+            text: 'Permission denied reading adminEmails — publish updated firestore.rules in Firebase Console.',
+          });
+        }
       });
     return () => {
       active = false;
@@ -214,9 +221,16 @@ export function AdminTeamTab({
                   key={m.email}
                   className="flex items-center justify-between gap-2 rounded-lg border border-zinc-200/80 bg-zinc-50 px-3 py-2.5 dark:border-white/[0.08] dark:bg-white/[0.03]"
                 >
-                  <span className="min-w-0 truncate text-xs font-bold text-zinc-900 dark:text-white">
-                    {m.email}
-                  </span>
+                  <div className="min-w-0">
+                    <span className="block truncate text-xs font-bold text-zinc-900 dark:text-white">
+                      {m.email}
+                    </span>
+                    <span className="block text-[10px] font-medium text-zinc-500 dark:text-zinc-400">
+                      {m.enabled
+                        ? 'Active · Manage unlocks via Google / verified email'
+                        : 'Paused · Manage disabled'}
+                    </span>
+                  </div>
 
                   <div className="flex shrink-0 items-center gap-2">
                     <button

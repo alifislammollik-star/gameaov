@@ -385,7 +385,7 @@ export function Navbar({
               </div>
             )}
 
-            {/* Desktop Admin Manage Button */}
+            {/* Desktop / Tablet Admin Manage Button */}
             {isAdmin && (
               <button
                 type="button"
@@ -395,9 +395,28 @@ export function Navbar({
                 className="relative hidden h-9 items-center justify-center gap-1.5 rounded-lg border border-orange-500/60 bg-white/80 px-2.5 text-xs font-bold text-orange-600 backdrop-blur-md transition-colors hover:bg-orange-500 hover:text-white whitespace-nowrap dark:bg-[#140A0D]/70 dark:text-orange-400 md:flex"
               >
                 <ShieldCheck className="h-4 w-4 shrink-0" />
-                <span className="hidden lg:inline">{t.manage}</span>
+                <span>{t.manage}</span>
                 {adminBadgeCount > 0 && (
                   <span className="ms-0.5 inline-flex min-w-[18px] items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-extrabold leading-[18px] text-white tabular-nums">
+                    {adminBadgeCount > 99 ? '99+' : adminBadgeCount}
+                  </span>
+                )}
+              </button>
+            )}
+
+            {/* Mobile Direct Manage Button (visible whenever isAdmin is true) */}
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={onOpenAdmin}
+                title={t.manage}
+                aria-label={t.manage}
+                className="relative flex h-9 items-center justify-center gap-1 rounded-lg border border-orange-500/60 bg-white/80 px-2 text-xs font-bold text-orange-600 backdrop-blur-md transition-colors hover:bg-orange-500 hover:text-white dark:bg-[#140A0D]/70 dark:text-orange-400 md:hidden"
+              >
+                <ShieldCheck className="h-4 w-4 shrink-0" />
+                <span className="text-[11px]">{t.manage}</span>
+                {adminBadgeCount > 0 && (
+                  <span className="absolute -top-1 -end-1 inline-flex min-w-[16px] items-center justify-center rounded-full bg-red-600 px-1 text-[9px] font-black leading-[16px] text-white tabular-nums shadow">
                     {adminBadgeCount > 99 ? '99+' : adminBadgeCount}
                   </span>
                 )}

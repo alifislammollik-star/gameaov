@@ -30,6 +30,7 @@ import {
   handleGoogleRedirectResult,
   isAdminUser,
   isOwnerUser,
+  sendVerificationEmail,
   signOutUser,
 } from './lib/firebase';
 import {
@@ -380,6 +381,8 @@ export default function App() {
   const [unlockedGameIds, setUnlockedGameIds] = useState<Set<number>>(() => new Set());
   const [notifications, setNotifications] = useState<UserNotification[]>([]);
   const [delegatedAdminAllowed, setDelegatedAdminAllowed] = useState(false);
+  const [pendingAdminVerify, setPendingAdminVerify] = useState(false);
+  const [sendingVerify, setSendingVerify] = useState(false);
   const [adminMembers, setAdminMembers] = useState<AdminMember[]>([]);
   const [adminTasks, setAdminTasks] = useState<AdminTask[]>([]);
   const [adminTasksLoaded, setAdminTasksLoaded] = useState(false);
@@ -762,31 +765,49 @@ export default function App() {
   useEffect(() => {
     if (!user || !user.email) {
       setDelegatedAdminAllowed(false);
+      setPendingAdminVerify(false);
       catchUpRanRef.current = null;
       return;
     }
     if (isOwnerUser(user)) {
       setDelegatedAdminAllowed(true);
+      setPendingAdminVerify(false);
       return;
     }
+    let notifiedAllowed = false;
     let warnedUnverified = false;
-    const unsub = subscribeCurrentUserAdminAccess(user.email, (allowed) => {
-      if (allowed && !user.emailVerified) {
-        setDelegatedAdminAllowed(false);
-        if (!warnedUnverified) {
-          warnedUnverified = true;
-          showToast(
-            'Admin access granted! Sign in with Google (or verify your email) to unlock Manage.',
-            'ok'
-          );
+    const unsub = subscribeCurrentUserAdminAccess(
+      user.email,
+      (allowed) => {
+        if (allowed && !user.emailVerified) {
+          setDelegatedAdminAllowed(false);
+          setPendingAdminVerify(true);
+          if (!warnedUnverified) {
+            warnedUnverified = true;
+            showToast(
+              'Admin access granted! Verify your email or sign in with Google to unlock Manage.',
+              'ok'
+            );
+          }
+          return;
         }
-        return;
+        setPendingAdminVerify(false);
+        setDelegatedAdminAllowed(allowed);
+        if (allowed && !notifiedAllowed) {
+          notifiedAllowed = true;
+          showToast('Admin access active! Click "Manage" in the top bar.', 'ok');
+        }
+        if (!allowed) {
+          catchUpRanRef.current = null;
+        }
+      },
+      (err) => {
+        setPendingAdminVerify(false);
+        if (/permission|insufficient/i.test(err.message)) {
+          showToast('Permission denied checking admin access. Please re-publish firestore.rules.', 'err');
+        }
       }
-      setDelegatedAdminAllowed(allowed);
-      if (!allowed) {
-        catchUpRanRef.current = null;
-      }
-    });
+    );
     return () => {
       unsub();
     };
@@ -1897,6 +1918,58 @@ export default function App() {
       />
 
       <main className="relative z-10 flex-1 pb-16 md:pb-0">
+        {pendingAdminVerify && user && (
+          <div className="mx-3 mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-orange-500/45 bg-orange-500/12 px-4 py-3 text-xs text-zinc-900 dark:text-orange-100 sm:mx-5 lg:mx-7 xl:mx-8">
+            <span className="font-semibold">
+              Your email ({user.email}) has Admin access! Verify your email (or sign in with Google) to open the <strong>Manage</strong> panel.
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={sendingVerify}
+                onClick={async () => {
+                  setSendingVerify(true);
+                  try {
+                    await sendVerificationEmail(user);
+                    showToast('Verification email sent! Check your inbox/spam.', 'ok');
+                  } catch (err) {
+                    showToast(
+                      err instanceof Error ? err.message : 'Could not send verification email.',
+                      'err'
+                    );
+                  } finally {
+                    setSendingVerify(false);
+                  }
+                }}
+                className="rounded-lg bg-orange-500 px-3 py-1.5 font-bold text-white transition-colors hover:bg-orange-400 disabled:opacity-50"
+              >
+                {sendingVerify ? 'Sending...' : 'Send Verification Email'}
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await user.reload();
+                    await user.getIdToken(true);
+                    if (auth.currentUser?.emailVerified) {
+                      setPendingAdminVerify(false);
+                      setDelegatedAdminAllowed(true);
+                      showToast('Email verified! Unlocking Manage...', 'ok');
+                      window.setTimeout(() => window.location.reload(), 400);
+                    } else {
+                      showToast('Email not verified yet — check your inbox link first.', 'err');
+                    }
+                  } catch {
+                    showToast('Could not refresh account status.', 'err');
+                  }
+                }}
+                className="rounded-lg border border-orange-500/40 bg-white/80 px-3 py-1.5 font-bold text-orange-700 hover:bg-white dark:bg-white/10 dark:text-orange-200 dark:hover:bg-white/20"
+              >
+                I Verified · Refresh
+              </button>
+            </div>
+          </div>
+        )}
         {activeTab === 'collections' ? (
           <CollectionsView
             collections={collections}

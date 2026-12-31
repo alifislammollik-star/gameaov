@@ -104,7 +104,8 @@ export async function checkCurrentUserAdminAccess(rawEmail: string): Promise<boo
  */
 export function subscribeCurrentUserAdminAccess(
   rawEmail: string,
-  onChange: (allowed: boolean) => void
+  onChange: (allowed: boolean) => void,
+  onError?: (err: Error) => void
 ): Unsubscribe {
   const email = normalizeEmail(rawEmail);
   if (!email) {
@@ -120,7 +121,9 @@ export function subscribeCurrentUserAdminAccess(
     (snap) => {
       onChange(snap.exists() && snap.data()?.enabled === true);
     },
-    () => {
+    (err) => {
+      console.warn('Could not check adminEmails access:', err);
+      onError?.(err instanceof Error ? err : new Error(String(err)));
       onChange(false);
     }
   );

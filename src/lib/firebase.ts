@@ -8,6 +8,7 @@ import {
   getRedirectResult,
   GoogleAuthProvider,
   reauthenticateWithCredential,
+  sendEmailVerification,
   sendPasswordResetEmail,
   setPersistence,
   signInWithEmailAndPassword,
@@ -111,6 +112,10 @@ export async function signUpWithEmail(displayName: string, email: string, passwo
 
 export async function sendPasswordReset(email: string) {
   return sendPasswordResetEmail(auth, email.trim());
+}
+
+export async function sendVerificationEmail(user: User) {
+  return sendEmailVerification(user);
 }
 
 export async function updateUserDisplayName(user: User, displayName: string) {
