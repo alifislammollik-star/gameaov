@@ -1092,7 +1092,7 @@ export function AdminModal({
       aria-label="Admin Console"
     >
       <div
-        className="relative flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-2xl modal-panel-in dark:border-white/[0.12] dark:bg-[#0E0E13]"
+        className="relative flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-2xl modal-panel-in dark:border-white/[0.12] dark:bg-[#0E0E13]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -1123,7 +1123,7 @@ export function AdminModal({
         </div>
 
         {/* Navigation Tabs */}
-        <div className="flex items-center gap-1 border-b border-zinc-200/80 px-5 py-2 overflow-x-auto no-scrollbar dark:border-white/[0.07] sm:px-6">
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-zinc-200/80 px-4 py-2.5 dark:border-white/[0.07] sm:px-6">
           <button
             type="button"
             onClick={() => setTab('upload')}

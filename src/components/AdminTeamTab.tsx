@@ -41,20 +41,27 @@ export function AdminTeamTab({
   const [busyEmail, setBusyEmail] = useState<string | null>(null);
   const [togglingAuto, setTogglingAuto] = useState(false);
   const [sendingDemo, setSendingDemo] = useState(false);
+  const [statusMsg, setStatusMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   const handleAdd = async (e: FormEvent) => {
     e.preventDefault();
-    if (!newEmail.trim()) return;
+    const cleaned = newEmail.trim();
+    if (!cleaned) return;
     setAdding(true);
+    setStatusMsg(null);
     try {
-      await addAdminMember(newEmail, 'Admin', ownerEmail);
+      await addAdminMember(cleaned, 'Admin', ownerEmail);
       setNewEmail('');
-      onToast?.('Admin email allowed!', 'ok');
+      const okText = `${cleaned.toLowerCase()} added!`;
+      setStatusMsg({ kind: 'ok', text: okText });
+      onToast?.(okText, 'ok');
     } catch (err) {
-      onToast?.(
-        err instanceof Error ? err.message : 'Could not add email. Publish updated firestore.rules first.',
-        'err'
-      );
+      const raw = err instanceof Error ? err.message : '';
+      const msg = /permission|insufficient/i.test(raw)
+        ? 'Permission denied — publish updated firestore.rules in Firebase Console (game-85ead) first.'
+        : raw || 'Could not add email. Publish updated firestore.rules first.';
+      setStatusMsg({ kind: 'err', text: msg });
+      onToast?.(msg, 'err');
     } finally {
       setAdding(false);
     }
@@ -155,6 +162,18 @@ export function AdminTeamTab({
             <span>Allow</span>
           </button>
         </form>
+
+        {statusMsg && (
+          <p
+            className={`mt-2.5 rounded-lg border px-3 py-2 text-xs font-semibold ${
+              statusMsg.kind === 'err'
+                ? 'border-red-500/35 bg-red-500/10 text-red-600 dark:text-red-300'
+                : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+            }`}
+          >
+            {statusMsg.text}
+          </p>
+        )}
 
         <div className="mt-3 space-y-2">
           {members.length === 0 ? (

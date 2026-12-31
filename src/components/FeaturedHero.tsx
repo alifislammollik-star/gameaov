@@ -27,6 +27,8 @@ interface FeaturedHeroProps {
 
 const DRAG_THRESHOLD = 72;
 const CLICK_THRESHOLD = 8;
+const HERO_AUTO_MS = 3800;
+const CREATOR_AUTO_MS = 3800;
 
 function getCircularOffset(index: number, activeIndex: number, total: number): number {
   let diff = index - activeIndex;
@@ -122,7 +124,7 @@ export function FeaturedHero({
     if (count <= 1 || paused || isDragging || isShuffling) return;
     const timer = window.setInterval(() => {
       setActiveIndex((prev) => (prev + 1) % count);
-    }, 7000);
+    }, HERO_AUTO_MS);
     return () => window.clearInterval(timer);
   }, [count, paused, isDragging, isShuffling]);
 
@@ -136,7 +138,7 @@ export function FeaturedHero({
     if (creatorPaused || creatorCount <= 1) return;
     const timer = window.setInterval(() => {
       setCreatorIdx((prev) => (prev + 1) % creatorCount);
-    }, 3600);
+    }, CREATOR_AUTO_MS);
     return () => window.clearInterval(timer);
   }, [creatorPaused, creatorCount]);
 
@@ -353,8 +355,6 @@ export function FeaturedHero({
   return (
     <section
       className="relative overflow-hidden rounded-2xl border border-zinc-200/80 bg-[#090A0F] shadow-[0_24px_60px_-24px_rgba(0,0,0,0.75)] dark:border-white/[0.09]"
-      onMouseEnter={() => setPaused(true)}
-      onMouseLeave={() => setPaused(false)}
       aria-label="Featured game spotlight"
     >
       {/* Full-Hero Adaptive Color Backdrop — tints the entire box using the active game's cover colors */}
@@ -398,7 +398,7 @@ export function FeaturedHero({
         {/* Creator Portrait Card Deck */}
         {creatorCount > 0 && (
           <div
-            className="relative z-30 shrink-0 select-none justify-self-center md:col-start-1 md:row-start-1 md:justify-self-start md:self-end lg:col-start-1 lg:row-start-1 lg:self-center"
+            className="creator-float-gentle relative z-30 shrink-0 select-none justify-self-center md:col-start-1 md:row-start-1 md:justify-self-start md:self-end lg:col-start-1 lg:row-start-1 lg:self-center"
             style={{ perspective: '1000px' }}
             onMouseEnter={() => setCreatorPaused(true)}
             onMouseLeave={() => {
@@ -418,9 +418,12 @@ export function FeaturedHero({
                 {creatorCount > 2 && (
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 overflow-hidden rounded-[18px] border border-orange-500/45 bg-[#08080e] opacity-75 shadow-xl transition-transform duration-300"
+                    className="pointer-events-none absolute inset-0 overflow-hidden rounded-[18px] border border-orange-500/45 bg-[#08080e] opacity-75 shadow-xl transition-transform duration-700 ease-[cubic-bezier(0.22,1.15,0.36,1)]"
                     style={{
-                      transform: 'translate3d(9px, 5px, 0) rotate(7deg) scale(0.93)',
+                      transform:
+                        safeCreatorIdx % 2 === 0
+                          ? 'translate3d(10px, 5px, 0) rotate(7.5deg) scale(0.93)'
+                          : 'translate3d(7px, 7px, 0) rotate(4.5deg) scale(0.92)',
                     }}
                   >
                     <img
@@ -434,9 +437,12 @@ export function FeaturedHero({
                 )}
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-0 overflow-hidden rounded-[18px] border border-orange-400/60 bg-[#08080e] opacity-88 shadow-xl transition-transform duration-300"
+                  className="pointer-events-none absolute inset-0 overflow-hidden rounded-[18px] border border-orange-400/60 bg-[#08080e] opacity-90 shadow-xl transition-transform duration-700 ease-[cubic-bezier(0.22,1.15,0.36,1)]"
                   style={{
-                    transform: 'translate3d(-7px, 4px, 0) rotate(-6deg) scale(0.95)',
+                    transform:
+                      safeCreatorIdx % 2 === 0
+                        ? 'translate3d(-8px, 4px, 0) rotate(-6.5deg) scale(0.95)'
+                        : 'translate3d(-11px, 6px, 0) rotate(-9deg) scale(0.94)',
                   }}
                 >
                   <img
@@ -512,11 +518,16 @@ export function FeaturedHero({
                     <div
                       key={`${idx}-${src.slice(0, 48)}`}
                       aria-hidden={!isActive}
-                      className="absolute inset-0 transition-opacity duration-700 ease-out"
-                      style={{ opacity: isActive ? 1 : 0 }}
+                      className="absolute inset-0 transition-[opacity,transform,filter] duration-[850ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
+                      style={{
+                        opacity: isActive ? 1 : 0,
+                        transform: isActive ? 'scale(1) rotate(0deg)' : 'scale(0.94) rotate(-1.5deg)',
+                        filter: isActive ? 'blur(0px)' : 'blur(2px)',
+                      }}
                     >
                       {!creatorImgFailed[idx] ? (
                         <img
+                          key={isActive ? `active-${safeCreatorIdx}` : `idle-${idx}`}
                           src={src}
                           alt="ALIF ISLAM"
                           draggable={false}
@@ -538,6 +549,13 @@ export function FeaturedHero({
                     </div>
                   );
                 })}
+
+                {/* Auto sheen glide on every photo change */}
+                <div
+                  key={`sheen-${safeCreatorIdx}`}
+                  aria-hidden="true"
+                  className="creator-auto-sheen pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-white/30 to-transparent"
+                />
 
                 {/* Specular mouse glare & sheen sweep */}
                 <div
@@ -567,12 +585,19 @@ export function FeaturedHero({
                       {cleanCreatorPhotos.map((_, dotIdx) => (
                         <span
                           key={dotIdx}
-                          className={`h-[3px] flex-1 rounded-full transition-colors duration-300 ${
-                            dotIdx === safeCreatorIdx
-                              ? 'bg-orange-400 shadow-[0_0_8px_rgba(var(--gv-accent-rgb),0.95)]'
-                              : 'bg-white/30'
-                          }`}
-                        />
+                          className="relative h-[3px] flex-1 overflow-hidden rounded-full bg-white/25"
+                        >
+                          {dotIdx === safeCreatorIdx && (
+                            <span
+                              key={`dot-fill-${safeCreatorIdx}-${creatorPaused ? 'p' : 'r'}`}
+                              className="hero-progress-fill absolute inset-0 rounded-full bg-orange-400 shadow-[0_0_8px_rgba(var(--gv-accent-rgb),0.95)]"
+                              style={{
+                                animationDuration: `${CREATOR_AUTO_MS}ms`,
+                                animationPlayState: creatorPaused ? 'paused' : 'running',
+                              }}
+                            />
+                          )}
+                        </span>
                       ))}
                     </div>
                   )}
@@ -732,6 +757,8 @@ export function FeaturedHero({
               : 'row-start-1 md:col-start-2 md:row-start-1 md:self-center'
           } ${isDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
           onPointerDown={handlePointerDown}
+          onMouseEnter={() => setPaused(true)}
+          onMouseLeave={() => setPaused(false)}
           aria-label="Playable spotlight card deck"
           style={{ perspective: '1200px' }}
         >
@@ -825,7 +852,7 @@ export function FeaturedHero({
                 ? 'transform 220ms cubic-bezier(0.32, 0, 0.67, 0), opacity 200ms ease'
                 : isFront && tilt.active
                 ? 'transform 110ms ease-out, border-color 200ms ease, box-shadow 200ms ease'
-                : 'transform 520ms cubic-bezier(0.22, 1.28, 0.36, 1), opacity 340ms ease, border-color 220ms ease, box-shadow 220ms ease';
+                : 'transform 620ms cubic-bezier(0.22, 1.18, 0.36, 1), opacity 420ms ease, border-color 220ms ease, box-shadow 220ms ease';
 
               const hasImg = !imgFailedMap[g.id] && Boolean(g.imageUrl);
 
@@ -943,6 +970,20 @@ export function FeaturedHero({
           >
             <ChevronRight className="h-4 w-4 rtl:rotate-180" />
           </button>
+        </div>
+      )}
+
+      {/* Subtle Bottom Auto-Advance Progress Line */}
+      {count > 1 && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 h-[2px] bg-white/10" aria-hidden="true">
+          <div
+            key={`hero-bar-${safeIndex}-${paused || isDragging || isShuffling ? 'p' : 'r'}`}
+            className="hero-progress-fill h-full w-full bg-gradient-to-r from-orange-500 via-orange-400 to-amber-300 shadow-[0_0_8px_rgba(var(--gv-accent-rgb),0.8)]"
+            style={{
+              animationDuration: `${HERO_AUTO_MS}ms`,
+              animationPlayState: paused || isDragging || isShuffling ? 'paused' : 'running',
+            }}
+          />
         </div>
       )}
     </section>

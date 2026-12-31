@@ -2380,7 +2380,7 @@ export default function App() {
       {/* Toast Feedback */}
       {toast && (
         <div
-          className={`fixed top-20 right-4 z-50 rounded-xl border px-4 py-2.5 text-xs font-semibold shadow-xl backdrop-blur-md ${
+          className={`fixed top-20 right-4 z-[70] rounded-xl border px-4 py-2.5 text-xs font-semibold shadow-xl backdrop-blur-md ${
             toast.kind === 'err'
               ? 'border-red-500/40 bg-red-950/90 text-red-100'
               : 'border-orange-500/40 bg-zinc-900/92 text-white'

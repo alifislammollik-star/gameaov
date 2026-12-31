@@ -764,15 +764,78 @@
 
 @keyframes portraitKenBurns {
   0% {
-    transform: scale(1.07) translate3d(0, 0, 0);
+    transform: scale(1.1) translate3d(0, 1.2%, 0);
+    filter: brightness(1.08) saturate(1.06);
+  }
+  22% {
+    filter: brightness(1.02) saturate(1.02);
   }
   100% {
-    transform: scale(1) translate3d(0, -1.5%, 0);
+    transform: scale(1) translate3d(0, -1.6%, 0);
+    filter: brightness(1) saturate(1);
   }
 }
 
 .portrait-ken-burns {
-  animation: portraitKenBurns 4.5s ease-out forwards;
+  animation: portraitKenBurns 4.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, filter;
+}
+
+@keyframes creatorAutoSheen {
+  0% {
+    transform: translate3d(-145%, 0, 0) skewX(-18deg);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.72;
+  }
+  65% {
+    opacity: 0.55;
+  }
+  100% {
+    transform: translate3d(260%, 0, 0) skewX(-18deg);
+    opacity: 0;
+  }
+}
+
+.creator-auto-sheen {
+  animation: creatorAutoSheen 1.25s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
+@keyframes heroProgressFill {
+  0% {
+    transform: scaleX(0);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+.hero-progress-fill {
+  transform-origin: left center;
+  animation-name: heroProgressFill;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+  will-change: transform;
+}
+
+[dir='rtl'] .hero-progress-fill {
+  transform-origin: right center;
+}
+
+@keyframes creatorFloatGentle {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -4px, 0);
+  }
+}
+
+.creator-float-gentle {
+  animation: creatorFloatGentle 5.6s ease-in-out infinite;
   will-change: transform;
 }
 

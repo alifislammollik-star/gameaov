@@ -430,15 +430,154 @@ export function isErraticQuery(raw: string): boolean {
   return false;
 }
 
+interface ParsedSizeQuery {
+  match: (sizeMB: number) => boolean;
+  targetMB?: number;
+  remainingText: string;
+}
+
+function toSizeMBValue(num: number, unitRaw: string): number {
+  const unit = unitRaw.toLowerCase();
+  if (unit === 'tb') return num * 1024 * 1024;
+  if (unit === 'mb') return num;
+  return num * 1024;
+}
+
+function parseSizeSearchQuery(rawQuery: string): ParsedSizeQuery | null {
+  const raw = rawQuery.trim();
+  if (!raw) return null;
+
+  // 1. Range: e.g. "2-10gb", "2 to 10 gb", "500mb - 2gb"
+  const rangeMatch = raw.match(
+    /(?:^|\s)(\d+(?:\.\d+)?)\s*(mb|gb|tb)?\s*(?:-|–|—|\bto\b)\s*(\d+(?:\.\d+)?)\s*(mb|gb|tb)(?=\s|$)/i
+  );
+  if (rangeMatch) {
+    const unit2 = rangeMatch[4];
+    const unit1 = rangeMatch[2] || unit2;
+    const minMB = toSizeMBValue(Number(rangeMatch[1]), unit1);
+    const maxMB = toSizeMBValue(Number(rangeMatch[3]), unit2);
+    const lo = Math.min(minMB, maxMB);
+    const hi = Math.max(minMB, maxMB);
+    return {
+      match: (mb) => mb > 0 && mb >= lo && mb <= hi,
+      remainingText: raw.replace(rangeMatch[0], ' ').trim(),
+    };
+  }
+
+  // 2. Upper bound: "<5gb", "<=5gb", "under 5gb", "below 5gb", "max 5gb"
+  const maxMatch = raw.match(
+    /(?:^|\s)(?:<=|<|\bunder\b|\bbelow\b|\bmax\b|\bless\s+than\b)\s*(\d+(?:\.\d+)?)\s*(mb|gb|tb)(?=\s|$)/i
+  );
+  if (maxMatch) {
+    const limitMB = toSizeMBValue(Number(maxMatch[1]), maxMatch[2]);
+    return {
+      match: (mb) => mb > 0 && mb <= limitMB,
+      remainingText: raw.replace(maxMatch[0], ' ').trim(),
+    };
+  }
+
+  // 3. Lower bound: ">50gb", ">=50gb", "over 50gb", "above 50gb", "min 50gb", "50gb+"
+  const minMatch =
+    raw.match(/(?:^|\s)(?:>=|>|\bover\b|\babove\b|\bmin\b|\bmore\s+than\b)\s*(\d+(?:\.\d+)?)\s*(mb|gb|tb)(?=\s|$)/i) ||
+    raw.match(/(?:^|\s)(\d+(?:\.\d+)?)\s*(mb|gb|tb)\s*\+(?=\s|$)/i);
+  if (minMatch) {
+    const minMB = toSizeMBValue(Number(minMatch[1]), minMatch[2]);
+    return {
+      match: (mb) => mb >= minMB,
+      remainingText: raw.replace(minMatch[0], ' ').trim(),
+    };
+  }
+
+  // 4. Exact / approximate size: "5gb", "5 gb", "5.7gb", "500mb", "425.3 mb"
+  const exactMatch = raw.match(/(?:^|\s)(\d+(?:\.\d+)?)\s*(mb|gb|tb)(?=\s|$)/i);
+  if (exactMatch) {
+    const numStr = exactMatch[1];
+    const num = Number(numStr);
+    const unit = exactMatch[2].toLowerCase();
+    const hasDecimal = numStr.includes('.');
+    const targetMB = toSizeMBValue(num, unit);
+
+    if (unit === 'gb') {
+      if (hasDecimal) {
+        // Decimal query like "5.7gb" matches within ±0.25 GB (strictly close to typed decimal)
+        const tol = 0.25 * 1024;
+        return {
+          match: (mb) => mb > 0 && Math.abs(mb - targetMB) <= tol,
+          targetMB,
+          remainingText: raw.replace(exactMatch[0], ' ').trim(),
+        };
+      }
+      // Integer query like "5gb" matches 5.0 GB – 5.99 GB (all 5 GB games) plus exact roundings
+      const low = Math.max(1, num * 1024);
+      const high = (num + 1) * 1024;
+      return {
+        match: (mb) => mb >= low && mb < high,
+        targetMB,
+        remainingText: raw.replace(exactMatch[0], ' ').trim(),
+      };
+    }
+
+    if (unit === 'mb') {
+      const tol = hasDecimal ? 10 : Math.max(50, targetMB * 0.15);
+      return {
+        match: (mb) => mb > 0 && Math.abs(mb - targetMB) <= tol,
+        targetMB,
+        remainingText: raw.replace(exactMatch[0], ' ').trim(),
+      };
+    }
+
+    // TB
+    const tol = 0.1 * 1024 * 1024;
+    return {
+      match: (mb) => mb > 0 && Math.abs(mb - targetMB) <= tol,
+      targetMB,
+      remainingText: raw.replace(exactMatch[0], ' ').trim(),
+    };
+  }
+
+  // 5. Bare "mb" keyword -> all compact games under 1 GB
+  if (/^mb$/i.test(raw)) {
+    return {
+      match: (mb) => mb > 0 && mb < 1024,
+      remainingText: '',
+    };
+  }
+
+  return null;
+}
+
 /**
- * Zero-read in-memory typo-tolerant smart search with gaming acronym expansion and ranking.
+ * Zero-read in-memory typo-tolerant smart search with size filtering, acronym expansion, and ranking.
  */
 export function smartSearchGames(games: Game[], rawQuery: string): Game[] {
-  const normalizedQuery = normalizeText(rawQuery);
-  if (!normalizedQuery) return games;
+  const sizeQuery = parseSizeSearchQuery(rawQuery);
+  let pool = games;
+
+  if (sizeQuery) {
+    pool = games.filter((g) => sizeQuery.match(resolveSizeMB(g.sizeMB, g.size)));
+    if (!sizeQuery.remainingText) {
+      if (typeof sizeQuery.targetMB === 'number') {
+        const target = sizeQuery.targetMB;
+        return [...pool].sort(
+          (a, b) =>
+            Math.abs(resolveSizeMB(a.sizeMB, a.size) - target) -
+              Math.abs(resolveSizeMB(b.sizeMB, b.size) - target) || a.id - b.id
+        );
+      }
+      return [...pool].sort(
+        (a, b) =>
+          resolveSizeMB(a.sizeMB, a.size) - resolveSizeMB(b.sizeMB, b.size) || a.id - b.id
+      );
+    }
+  }
+
+  const effectiveQuery = sizeQuery ? sizeQuery.remainingText : rawQuery;
+  const normalizedQuery = normalizeText(effectiveQuery);
+  if (!normalizedQuery) return pool;
 
   const compactQuery = normalizedQuery.replace(/\s+/g, '');
   const tokens = normalizedQuery.split(' ').filter(Boolean);
+  games = pool;
 
   // Expand shorthand aliases (exact + prefix matches so "gt" surfaces GTA immediately)
   const expandedPhrases = new Set<string>();
