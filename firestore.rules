@@ -5,7 +5,8 @@ service cloud.firestore {
     // Hardcoded main Owner account (cannot be removed or modified by delegated admins)
     function isOwner() {
       return request.auth != null
-        && request.auth.token.email == 'alifislammollik@gmail.com'
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'alifislammollik@gmail.com'
         && request.auth.token.email_verified == true;
     }
 
@@ -169,7 +170,7 @@ service cloud.firestore {
         && request.auth.token.email is string
         && request.auth.token.email.lower() == email
       );
-      allow create, update, delete: if isOwner() && email != 'alifislammollik@gmail.com';
+      allow create, update, delete: if isOwner() && email.lower() != 'alifislammollik@gmail.com';
     }
 
     // Owner automation scheduler config (admins can read & advance nextDueAt during catch-up only)
