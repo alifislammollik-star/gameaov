@@ -33,12 +33,12 @@ import {
   signOutUser,
 } from './lib/firebase';
 import {
-  checkCurrentUserAdminAccess,
   DEFAULT_AUTOMATION_CONFIG,
   loadAutomationConfig,
   runAutomationCatchUp,
   subscribeAdminMembers,
   subscribeAdminTasks,
+  subscribeCurrentUserAdminAccess,
   type AdminMember,
   type AdminTask,
   type AutomationConfig,
@@ -758,9 +758,9 @@ export default function App() {
     };
   }, [user, showToast]);
 
-  // Resolve delegated admin access whenever a non-owner signs in
+  // Real-time delegated admin access listener whenever a non-owner signs in
   useEffect(() => {
-    if (!user || !user.email || !user.emailVerified) {
+    if (!user || !user.email) {
       setDelegatedAdminAllowed(false);
       catchUpRanRef.current = null;
       return;
@@ -769,18 +769,28 @@ export default function App() {
       setDelegatedAdminAllowed(true);
       return;
     }
-    let active = true;
-    checkCurrentUserAdminAccess(user.email)
-      .then((allowed) => {
-        if (active) setDelegatedAdminAllowed(allowed);
-      })
-      .catch(() => {
-        if (active) setDelegatedAdminAllowed(false);
-      });
+    let warnedUnverified = false;
+    const unsub = subscribeCurrentUserAdminAccess(user.email, (allowed) => {
+      if (allowed && !user.emailVerified) {
+        setDelegatedAdminAllowed(false);
+        if (!warnedUnverified) {
+          warnedUnverified = true;
+          showToast(
+            'Admin access granted! Sign in with Google (or verify your email) to unlock Manage.',
+            'ok'
+          );
+        }
+        return;
+      }
+      setDelegatedAdminAllowed(allowed);
+      if (!allowed) {
+        catchUpRanRef.current = null;
+      }
+    });
     return () => {
-      active = false;
+      unsub();
     };
-  }, [user]);
+  }, [user, showToast]);
 
   // Fetch deletedGames, gameReports, live paymentRequests & adminTasks for Owner or Delegated Admins
   useEffect(() => {

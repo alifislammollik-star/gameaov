@@ -98,6 +98,34 @@ export async function checkCurrentUserAdminAccess(rawEmail: string): Promise<boo
   }
 }
 
+/**
+ * Real-time listener for a signed-in user's own delegated admin status (adminEmails/{email}).
+ * Instantly grants or revokes the Manage button without requiring a page refresh.
+ */
+export function subscribeCurrentUserAdminAccess(
+  rawEmail: string,
+  onChange: (allowed: boolean) => void
+): Unsubscribe {
+  const email = normalizeEmail(rawEmail);
+  if (!email) {
+    onChange(false);
+    return () => {};
+  }
+  if (email === OWNER_EMAIL.toLowerCase()) {
+    onChange(true);
+    return () => {};
+  }
+  return onSnapshot(
+    doc(db, 'adminEmails', email),
+    (snap) => {
+      onChange(snap.exists() && snap.data()?.enabled === true);
+    },
+    () => {
+      onChange(false);
+    }
+  );
+}
+
 export function subscribeAdminMembers(
   onChange: (members: AdminMember[]) => void
 ): Unsubscribe {
