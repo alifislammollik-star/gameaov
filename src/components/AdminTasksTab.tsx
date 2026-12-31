@@ -17,7 +17,7 @@ import {
 import type { Game } from '../types/game';
 import {
   deleteAdminTask,
-  formatUsd,
+  formatSmallUsd,
   resolveAdminTask,
   type AdminTask,
   type AdminTaskStatus,
@@ -110,7 +110,7 @@ export function AdminTasksTab({
       await resolveAdminTask(task.id, status, adminEmail);
       const earnedNote =
         status === 'accepted' && !isOwner && taskReward > 0
-          ? ` (+${formatUsd(taskReward)} added to balance)`
+          ? ` (+${formatSmallUsd(taskReward)} added to balance)`
           : '';
       onToast?.(
         status === 'accepted'
@@ -259,7 +259,7 @@ export function AdminTasksTab({
                           <>
                             <span className="text-zinc-300 dark:text-white/20">·</span>
                             <span className="font-mono font-extrabold text-emerald-600 tabular-nums dark:text-emerald-400">
-                              +{formatUsd(taskReward)}
+                              +{formatSmallUsd(taskReward)}
                             </span>
                           </>
                         )}

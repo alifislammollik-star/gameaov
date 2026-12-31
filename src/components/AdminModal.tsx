@@ -67,6 +67,7 @@ import {
 import {
   computeLiveBalance,
   computeVisitorSnapshot,
+  formatSmallUsd,
   formatUsd,
   type AdminMember,
   type AdminTask,
@@ -1517,9 +1518,9 @@ export function AdminModal({
                     </span>
                     {currentAdminMember.enabled && (currentAdminMember.taskReward > 0 || currentAdminMember.balanceRatePerHour > 0) && (
                       <span className="text-[9px] font-semibold text-emerald-600/90 tabular-nums dark:text-emerald-400">
-                        {currentAdminMember.taskReward > 0 ? `+${formatUsd(currentAdminMember.taskReward)}/task` : ''}
+                        {currentAdminMember.taskReward > 0 ? `+${formatSmallUsd(currentAdminMember.taskReward)}/task` : ''}
                         {currentAdminMember.taskReward > 0 && currentAdminMember.balanceRatePerHour > 0 ? ' · ' : ''}
-                        {currentAdminMember.balanceRatePerHour > 0 ? `+${formatUsd(currentAdminMember.balanceRatePerHour)}/hr` : ''}
+                        {currentAdminMember.balanceRatePerHour > 0 ? `+${formatSmallUsd(currentAdminMember.balanceRatePerHour)}/hr` : ''}
                       </span>
                     )}
                   </div>

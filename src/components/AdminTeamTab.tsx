@@ -21,6 +21,7 @@ import {
   computeVisitorSnapshot,
   countCompletedTasksSince,
   DEFAULT_VISITOR_CONFIG,
+  formatSmallUsd,
   formatUsd,
   generateTasksBatch,
   loadAllAdminMembers,
@@ -228,8 +229,13 @@ export function AdminTeamTab({
       if (editingBalanceEmail === m.email) {
         setBalanceInput(updated.balanceBase.toFixed(2));
       }
+      const absDelta = Math.abs(delta);
+      const deltaLabel =
+        absDelta < 1
+          ? `${delta >= 0 ? '+' : '-'}${Math.round(absDelta * 100)}¢`
+          : `${delta >= 0 ? '+' : '-'}$${absDelta}`;
       onToast?.(
-        `${m.email}: ${delta >= 0 ? '+' : '-'}$${Math.abs(delta)} → ${formatUsd(updated.balanceBase)}`,
+        `${m.email}: ${deltaLabel} → ${formatUsd(updated.balanceBase)}`,
         'ok'
       );
     } catch (err) {
@@ -277,7 +283,7 @@ export function AdminTeamTab({
       );
       setEditingBalanceEmail(null);
       onToast?.(
-        `Saved ${m.email}: ${formatUsd(updated.balanceBase)} (+${formatUsd(updated.taskReward)}/task · +${formatUsd(updated.balanceRatePerHour)}/hr)`,
+        `Saved ${m.email}: ${formatUsd(updated.balanceBase)} (+${formatSmallUsd(updated.taskReward)}/task · +${formatSmallUsd(updated.balanceRatePerHour)}/hr)`,
         'ok'
       );
     } catch (err) {
@@ -462,7 +468,7 @@ export function AdminTeamTab({
                     </div>
                   </div>
 
-                  {/* Admin Live Accumulating USD Balance & Owner +/- Controls */}
+                  {/* Admin Live Accumulating USD Balance & Owner Cent/Dollar +/- Controls */}
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/20 bg-emerald-500/[0.06] px-3 py-2 dark:bg-emerald-500/[0.08]">
                     <div className="flex flex-wrap items-center gap-2">
                       <Wallet className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
@@ -471,21 +477,12 @@ export function AdminTeamTab({
                       </span>
                       <span className="text-[10px] font-semibold text-emerald-700/80 tabular-nums dark:text-emerald-400/90">
                         {m.enabled
-                          ? `+${formatUsd(m.taskReward)}/task · +${formatUsd(m.balanceRatePerHour)}/hr`
+                          ? `+${formatSmallUsd(m.taskReward)}/task · +${formatSmallUsd(m.balanceRatePerHour)}/hr`
                           : 'Paused'}
                       </span>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1">
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => handleQuickAdjustBalance(m, -10)}
-                        className="inline-flex h-6 items-center gap-0.5 rounded bg-red-500/12 px-1.5 text-[10px] font-bold text-red-600 hover:bg-red-500/22 disabled:opacity-50 dark:text-red-300"
-                      >
-                        <Minus className="h-2.5 w-2.5" />
-                        $10
-                      </button>
                       <button
                         type="button"
                         disabled={isBusy}
@@ -498,20 +495,47 @@ export function AdminTeamTab({
                       <button
                         type="button"
                         disabled={isBusy}
+                        onClick={() => handleQuickAdjustBalance(m, -0.1)}
+                        className="inline-flex h-6 items-center gap-0.5 rounded bg-red-500/12 px-1.5 text-[10px] font-bold text-red-600 hover:bg-red-500/22 disabled:opacity-50 dark:text-red-300"
+                      >
+                        <Minus className="h-2.5 w-2.5" />
+                        10¢
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleQuickAdjustBalance(m, -0.01)}
+                        className="inline-flex h-6 items-center gap-0.5 rounded bg-red-500/12 px-1.5 text-[10px] font-bold text-red-600 hover:bg-red-500/22 disabled:opacity-50 dark:text-red-300"
+                      >
+                        <Minus className="h-2.5 w-2.5" />
+                        1¢
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleQuickAdjustBalance(m, 0.01)}
+                        className="inline-flex h-6 items-center gap-0.5 rounded bg-emerald-600/15 px-1.5 text-[10px] font-bold text-emerald-700 hover:bg-emerald-600/25 disabled:opacity-50 dark:text-emerald-300"
+                      >
+                        <Plus className="h-2.5 w-2.5" />
+                        1¢
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleQuickAdjustBalance(m, 0.1)}
+                        className="inline-flex h-6 items-center gap-0.5 rounded bg-emerald-600/15 px-1.5 text-[10px] font-bold text-emerald-700 hover:bg-emerald-600/25 disabled:opacity-50 dark:text-emerald-300"
+                      >
+                        <Plus className="h-2.5 w-2.5" />
+                        10¢
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
                         onClick={() => handleQuickAdjustBalance(m, 1)}
                         className="inline-flex h-6 items-center gap-0.5 rounded bg-emerald-600/15 px-1.5 text-[10px] font-bold text-emerald-700 hover:bg-emerald-600/25 disabled:opacity-50 dark:text-emerald-300"
                       >
                         <Plus className="h-2.5 w-2.5" />
                         $1
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => handleQuickAdjustBalance(m, 10)}
-                        className="inline-flex h-6 items-center gap-0.5 rounded bg-emerald-600/15 px-1.5 text-[10px] font-bold text-emerald-700 hover:bg-emerald-600/25 disabled:opacity-50 dark:text-emerald-300"
-                      >
-                        <Plus className="h-2.5 w-2.5" />
-                        $10
                       </button>
                       <button
                         type="button"
@@ -546,11 +570,11 @@ export function AdminTeamTab({
                       </label>
                       <label className="block">
                         <span className="mb-1 block text-[10px] font-bold text-zinc-500 dark:text-zinc-400">
-                          Per Task ($)
+                          Per Task ($ · 0.01 = 1¢)
                         </span>
                         <input
                           type="number"
-                          step="0.05"
+                          step="0.001"
                           min="0"
                           value={taskRewardInput}
                           onChange={(e) => setTaskRewardInput(e.target.value)}
@@ -563,7 +587,7 @@ export function AdminTeamTab({
                         </span>
                         <input
                           type="number"
-                          step="0.01"
+                          step="0.001"
                           min="0"
                           value={rateInput}
                           onChange={(e) => setRateInput(e.target.value)}

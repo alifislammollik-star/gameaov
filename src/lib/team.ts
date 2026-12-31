@@ -24,8 +24,8 @@ export interface AdminMember {
   taskReward: number;
 }
 
-export const DEFAULT_ADMIN_RATE_PER_HOUR = 0.05;
-export const DEFAULT_TASK_REWARD = 0.25;
+export const DEFAULT_ADMIN_RATE_PER_HOUR = 0.002;
+export const DEFAULT_TASK_REWARD = 0.01;
 
 export interface VisitorStatsConfig {
   enabled: boolean;
@@ -190,6 +190,15 @@ export function formatUsd(amount: number): string {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
+}
+
+export function formatSmallUsd(amount: number): string {
+  const safe = Number.isFinite(amount) ? Math.max(0, amount) : 0;
+  if (safe === 0) return '$0.00';
+  if (safe < 0.01) {
+    return `$${safe.toFixed(4).replace(/0+$/, '').replace(/\.$/, '')}`;
+  }
+  return `$${safe.toFixed(3).replace(/0$/, '')}`;
 }
 
 export function normalizeEmail(raw: string): string {
@@ -377,8 +386,8 @@ export async function updateAdminBalance(
     throw new Error('Owner account cannot be modified.');
   }
   const balanceBase = Math.max(0, Math.round(nextBalanceBase * 100) / 100);
-  const balanceRatePerHour = Math.max(0, Math.round(nextRatePerHour * 100) / 100);
-  const taskReward = Math.max(0, Math.round(nextTaskReward * 100) / 100);
+  const balanceRatePerHour = Math.max(0, Math.round(nextRatePerHour * 10000) / 10000);
+  const taskReward = Math.max(0, Math.round(nextTaskReward * 10000) / 10000);
   const balanceUpdatedAt = Date.now();
   await setDoc(
     doc(db, 'adminEmails', clean),
