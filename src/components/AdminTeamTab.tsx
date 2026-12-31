@@ -1,32 +1,47 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
+  Activity,
   Bot,
+  Check,
   Crown,
   Loader2,
+  Minus,
+  Pencil,
   Plus,
   Send,
   Trash2,
+  TrendingUp,
+  Wallet,
 } from 'lucide-react';
 import type { Game } from '../types/game';
 import { OWNER_EMAIL } from '../lib/firebase';
 import {
   addAdminMember,
+  computeLiveBalance,
+  computeVisitorSnapshot,
+  DEFAULT_VISITOR_CONFIG,
+  formatBdt,
   generateTasksBatch,
   loadAllAdminMembers,
   removeAdminMember,
   saveAutomationConfig,
+  saveVisitorStatsConfig,
   toggleAdminMember,
+  updateAdminBalance,
   type AdminMember,
   type AutomationConfig,
+  type VisitorStatsConfig,
 } from '../lib/team';
 
 interface AdminTeamTabProps {
   ownerEmail: string;
   members: AdminMember[];
   automationConfig: AutomationConfig;
+  visitorConfig: VisitorStatsConfig;
   allGames: Game[];
   onMembersChange?: (next: AdminMember[]) => void;
   onAutomationSaved: (cfg: AutomationConfig) => void;
+  onVisitorConfigSaved: (cfg: VisitorStatsConfig) => void;
   onToast?: (msg: string, kind?: 'ok' | 'err') => void;
 }
 
@@ -34,9 +49,11 @@ export function AdminTeamTab({
   ownerEmail,
   members,
   automationConfig,
+  visitorConfig,
   allGames,
   onMembersChange,
   onAutomationSaved,
+  onVisitorConfigSaved,
   onToast,
 }: AdminTeamTabProps) {
   const [newEmail, setNewEmail] = useState('');
@@ -45,6 +62,37 @@ export function AdminTeamTab({
   const [togglingAuto, setTogglingAuto] = useState(false);
   const [sendingDemo, setSendingDemo] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [nowTick, setNowTick] = useState(() => Date.now());
+
+  // Inline balance editor state per admin
+  const [editingBalanceEmail, setEditingBalanceEmail] = useState<string | null>(null);
+  const [balanceInput, setBalanceInput] = useState('');
+  const [rateInput, setRateInput] = useState('');
+
+  // Website Visitors config form state (Owner only)
+  const [vEnabled, setVEnabled] = useState(visitorConfig.enabled);
+  const [vDailyMin, setVDailyMin] = useState(String(visitorConfig.dailyMin));
+  const [vDailyMax, setVDailyMax] = useState(String(visitorConfig.dailyMax));
+  const [vMonthlyMin, setVMonthlyMin] = useState(String(visitorConfig.monthlyMin));
+  const [vMonthlyMax, setVMonthlyMax] = useState(String(visitorConfig.monthlyMax));
+  const [vLiveMin, setVLiveMin] = useState(String(visitorConfig.liveMin));
+  const [vLiveMax, setVLiveMax] = useState(String(visitorConfig.liveMax));
+  const [savingVisitors, setSavingVisitors] = useState(false);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowTick(Date.now()), 2000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    setVEnabled(visitorConfig.enabled);
+    setVDailyMin(String(visitorConfig.dailyMin));
+    setVDailyMax(String(visitorConfig.dailyMax));
+    setVMonthlyMin(String(visitorConfig.monthlyMin));
+    setVMonthlyMax(String(visitorConfig.monthlyMax));
+    setVLiveMin(String(visitorConfig.liveMin));
+    setVLiveMax(String(visitorConfig.liveMax));
+  }, [visitorConfig]);
 
   useEffect(() => {
     let active = true;
@@ -156,6 +204,143 @@ export function AdminTeamTab({
     }
   };
 
+  const handleQuickAdjustBalance = async (m: AdminMember, delta: number) => {
+    setBusyEmail(m.email);
+    try {
+      const current = computeLiveBalance(m, Date.now());
+      const nextBase = Math.max(0, current + delta);
+      const updated = await updateAdminBalance(m.email, nextBase, m.balanceRatePerHour);
+      onMembersChange?.(
+        members.map((item) =>
+          item.email === m.email ? { ...item, ...updated } : item
+        )
+      );
+      if (editingBalanceEmail === m.email) {
+        setBalanceInput(updated.balanceBase.toFixed(2));
+      }
+      onToast?.(
+        `${m.email}: ${delta >= 0 ? '+' : ''}৳${delta} → ${formatBdt(updated.balanceBase)}`,
+        'ok'
+      );
+    } catch (err) {
+      onToast?.(err instanceof Error ? err.message : 'Could not update balance.', 'err');
+    } finally {
+      setBusyEmail(null);
+    }
+  };
+
+  const openBalanceEditor = (m: AdminMember) => {
+    if (editingBalanceEmail === m.email) {
+      setEditingBalanceEmail(null);
+      return;
+    }
+    const current = computeLiveBalance(m, Date.now());
+    setEditingBalanceEmail(m.email);
+    setBalanceInput(current.toFixed(2));
+    setRateInput(String(m.balanceRatePerHour));
+  };
+
+  const handleSaveCustomBalance = async (m: AdminMember) => {
+    const nextBal = Number(balanceInput);
+    const nextRate = Number(rateInput);
+    if (!Number.isFinite(nextBal) || nextBal < 0) {
+      onToast?.('Enter a valid balance amount (0 or higher).', 'err');
+      return;
+    }
+    if (!Number.isFinite(nextRate) || nextRate < 0) {
+      onToast?.('Enter a valid hourly rate (0 or higher).', 'err');
+      return;
+    }
+    setBusyEmail(m.email);
+    try {
+      const updated = await updateAdminBalance(m.email, nextBal, nextRate);
+      onMembersChange?.(
+        members.map((item) =>
+          item.email === m.email ? { ...item, ...updated } : item
+        )
+      );
+      setEditingBalanceEmail(null);
+      onToast?.(
+        `Saved ${m.email}: ${formatBdt(updated.balanceBase)} (+৳${updated.balanceRatePerHour}/hr)`,
+        'ok'
+      );
+    } catch (err) {
+      onToast?.(err instanceof Error ? err.message : 'Could not save balance.', 'err');
+    } finally {
+      setBusyEmail(null);
+    }
+  };
+
+  const applyVisitorPreset = (preset: 'default' | 'lower' | 'higher') => {
+    if (preset === 'default') {
+      setVDailyMin('15000');
+      setVDailyMax('20000');
+      setVMonthlyMin('60000');
+      setVMonthlyMax('100000');
+      setVLiveMin('110');
+      setVLiveMax('290');
+    } else if (preset === 'lower') {
+      setVDailyMin('12000');
+      setVDailyMax('16000');
+      setVMonthlyMin('50000');
+      setVMonthlyMax('75000');
+      setVLiveMin('75');
+      setVLiveMax('180');
+    } else {
+      setVDailyMin('18000');
+      setVDailyMax('26000');
+      setVMonthlyMin('80000');
+      setVMonthlyMax('120000');
+      setVLiveMin('190');
+      setVLiveMax('420');
+    }
+  };
+
+  const handleSaveVisitors = async () => {
+    setSavingVisitors(true);
+    try {
+      const saved = await saveVisitorStatsConfig({
+        enabled: vEnabled,
+        dailyMin: Number(vDailyMin) || DEFAULT_VISITOR_CONFIG.dailyMin,
+        dailyMax: Number(vDailyMax) || DEFAULT_VISITOR_CONFIG.dailyMax,
+        monthlyMin: Number(vMonthlyMin) || DEFAULT_VISITOR_CONFIG.monthlyMin,
+        monthlyMax: Number(vMonthlyMax) || DEFAULT_VISITOR_CONFIG.monthlyMax,
+        liveMin: Number(vLiveMin) || DEFAULT_VISITOR_CONFIG.liveMin,
+        liveMax: Number(vLiveMax) || DEFAULT_VISITOR_CONFIG.liveMax,
+      });
+      onVisitorConfigSaved(saved);
+      onToast?.('Visitor stats settings saved live for all admins!', 'ok');
+    } catch (err) {
+      onToast?.(
+        err instanceof Error ? err.message : 'Could not save visitor settings.',
+        'err'
+      );
+    } finally {
+      setSavingVisitors(false);
+    }
+  };
+
+  const previewVisitorCfg: VisitorStatsConfig = {
+    enabled: vEnabled,
+    dailyMin: Math.max(100, Math.round(Number(vDailyMin) || DEFAULT_VISITOR_CONFIG.dailyMin)),
+    dailyMax: Math.max(
+      Math.max(100, Math.round(Number(vDailyMin) || DEFAULT_VISITOR_CONFIG.dailyMin)),
+      Math.round(Number(vDailyMax) || DEFAULT_VISITOR_CONFIG.dailyMax)
+    ),
+    monthlyMin: Math.max(500, Math.round(Number(vMonthlyMin) || DEFAULT_VISITOR_CONFIG.monthlyMin)),
+    monthlyMax: Math.max(
+      Math.max(500, Math.round(Number(vMonthlyMin) || DEFAULT_VISITOR_CONFIG.monthlyMin)),
+      Math.round(Number(vMonthlyMax) || DEFAULT_VISITOR_CONFIG.monthlyMax)
+    ),
+    liveMin: Math.max(1, Math.round(Number(vLiveMin) || DEFAULT_VISITOR_CONFIG.liveMin)),
+    liveMax: Math.max(
+      Math.max(1, Math.round(Number(vLiveMin) || DEFAULT_VISITOR_CONFIG.liveMin)),
+      Math.round(Number(vLiveMax) || DEFAULT_VISITOR_CONFIG.liveMax)
+    ),
+    updatedAt: visitorConfig.updatedAt,
+  };
+  const visitorPreview = computeVisitorSnapshot(previewVisitorCfg, nowTick);
+
   return (
     <div className="mx-auto max-w-2xl space-y-4">
       {/* Owner Badge */}
@@ -216,45 +401,162 @@ export function AdminTeamTab({
           ) : (
             members.map((m) => {
               const isBusy = busyEmail === m.email;
+              const liveBalance = computeLiveBalance(m, nowTick);
+              const isEditing = editingBalanceEmail === m.email;
               return (
                 <div
                   key={m.email}
-                  className="flex items-center justify-between gap-2 rounded-lg border border-zinc-200/80 bg-zinc-50 px-3 py-2.5 dark:border-white/[0.08] dark:bg-white/[0.03]"
+                  className="space-y-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50 px-3.5 py-3 dark:border-white/[0.08] dark:bg-white/[0.03]"
                 >
-                  <div className="min-w-0">
-                    <span className="block truncate text-xs font-bold text-zinc-900 dark:text-white">
-                      {m.email}
-                    </span>
-                    <span className="block text-[10px] font-medium text-zinc-500 dark:text-zinc-400">
-                      {m.enabled
-                        ? 'Active · Manage unlocks via Google / verified email'
-                        : 'Paused · Manage disabled'}
-                    </span>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="block truncate text-xs font-bold text-zinc-900 dark:text-white">
+                        {m.email}
+                      </span>
+                      <span className="block text-[10px] font-medium text-zinc-500 dark:text-zinc-400">
+                        {m.enabled
+                          ? 'Active · Manage unlocks via Google / verified email'
+                          : 'Paused · Manage disabled'}
+                      </span>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleToggleMember(m)}
+                        className={`rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors disabled:opacity-50 ${
+                          m.enabled
+                            ? 'bg-emerald-500/15 text-emerald-600 hover:bg-emerald-500/25 dark:text-emerald-400'
+                            : 'bg-zinc-200 text-zinc-600 hover:bg-zinc-300 dark:bg-white/10 dark:text-zinc-300'
+                        }`}
+                      >
+                        {m.enabled ? 'ON' : 'OFF'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleRemove(m)}
+                        aria-label={`Remove ${m.email}`}
+                        className="flex h-7 w-7 items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-red-500/15 hover:text-red-500 disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => handleToggleMember(m)}
-                      className={`rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors disabled:opacity-50 ${
-                        m.enabled
-                          ? 'bg-emerald-500/15 text-emerald-600 hover:bg-emerald-500/25 dark:text-emerald-400'
-                          : 'bg-zinc-200 text-zinc-600 hover:bg-zinc-300 dark:bg-white/10 dark:text-zinc-300'
-                      }`}
-                    >
-                      {m.enabled ? 'ON' : 'OFF'}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => handleRemove(m)}
-                      aria-label={`Remove ${m.email}`}
-                      className="flex h-7 w-7 items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-red-500/15 hover:text-red-500 disabled:opacity-50"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                  {/* Admin Live Accumulating Balance & Owner +/- Controls */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/20 bg-emerald-500/[0.06] px-3 py-2 dark:bg-emerald-500/[0.08]">
+                    <div className="flex items-center gap-2">
+                      <Wallet className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                      <span className="font-mono text-sm font-extrabold text-emerald-700 tabular-nums dark:text-emerald-300">
+                        {formatBdt(liveBalance)}
+                      </span>
+                      <span className="text-[10px] font-semibold text-emerald-700/80 tabular-nums dark:text-emerald-400/90">
+                        {m.enabled && m.balanceRatePerHour > 0
+                          ? `+৳${m.balanceRatePerHour}/hr`
+                          : 'Paused'}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleQuickAdjustBalance(m, -100)}
+                        className="inline-flex h-6 items-center gap-0.5 rounded bg-red-500/12 px-1.5 text-[10px] font-bold text-red-600 hover:bg-red-500/22 disabled:opacity-50 dark:text-red-300"
+                      >
+                        <Minus className="h-2.5 w-2.5" />
+                        100
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleQuickAdjustBalance(m, -10)}
+                        className="inline-flex h-6 items-center gap-0.5 rounded bg-red-500/12 px-1.5 text-[10px] font-bold text-red-600 hover:bg-red-500/22 disabled:opacity-50 dark:text-red-300"
+                      >
+                        <Minus className="h-2.5 w-2.5" />
+                        10
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleQuickAdjustBalance(m, 10)}
+                        className="inline-flex h-6 items-center gap-0.5 rounded bg-emerald-600/15 px-1.5 text-[10px] font-bold text-emerald-700 hover:bg-emerald-600/25 disabled:opacity-50 dark:text-emerald-300"
+                      >
+                        <Plus className="h-2.5 w-2.5" />
+                        10
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleQuickAdjustBalance(m, 100)}
+                        className="inline-flex h-6 items-center gap-0.5 rounded bg-emerald-600/15 px-1.5 text-[10px] font-bold text-emerald-700 hover:bg-emerald-600/25 disabled:opacity-50 dark:text-emerald-300"
+                      >
+                        <Plus className="h-2.5 w-2.5" />
+                        100
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => openBalanceEditor(m)}
+                        className={`inline-flex h-6 items-center gap-1 rounded px-2 text-[10px] font-bold transition-colors ${
+                          isEditing
+                            ? 'bg-orange-500 text-white'
+                            : 'bg-white text-zinc-700 ring-1 ring-zinc-300 hover:ring-orange-400 dark:bg-[#111118] dark:text-zinc-200 dark:ring-white/15'
+                        }`}
+                      >
+                        <Pencil className="h-2.5 w-2.5" />
+                        Set
+                      </button>
+                    </div>
                   </div>
+
+                  {isEditing && (
+                    <div className="grid grid-cols-1 gap-2 rounded-lg border border-orange-500/25 bg-white p-2.5 sm:grid-cols-[1fr_1fr_auto] dark:bg-[#0E0E14]">
+                      <label className="block">
+                        <span className="mb-1 block text-[10px] font-bold text-zinc-500 dark:text-zinc-400">
+                          Balance (৳)
+                        </span>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          value={balanceInput}
+                          onChange={(e) => setBalanceInput(e.target.value)}
+                          className="h-8 w-full rounded-md border border-zinc-300 bg-zinc-50 px-2 text-xs font-semibold text-zinc-900 tabular-nums focus:border-orange-500 focus:outline-none dark:border-white/12 dark:bg-[#181822] dark:text-white"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="mb-1 block text-[10px] font-bold text-zinc-500 dark:text-zinc-400">
+                          Auto Grow (৳/hr)
+                        </span>
+                        <input
+                          type="number"
+                          step="0.5"
+                          min="0"
+                          value={rateInput}
+                          onChange={(e) => setRateInput(e.target.value)}
+                          className="h-8 w-full rounded-md border border-zinc-300 bg-zinc-50 px-2 text-xs font-semibold text-zinc-900 tabular-nums focus:border-orange-500 focus:outline-none dark:border-white/12 dark:bg-[#181822] dark:text-white"
+                        />
+                      </label>
+                      <div className="flex items-end">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleSaveCustomBalance(m)}
+                          className="inline-flex h-8 w-full items-center justify-center gap-1 rounded-md bg-orange-500 px-3 text-xs font-bold text-white hover:bg-orange-400 disabled:opacity-50 sm:w-auto"
+                        >
+                          {isBusy ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Check className="h-3.5 w-3.5" />
+                          )}
+                          <span>Save</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })
@@ -301,6 +603,180 @@ export function AdminTeamTab({
             ) : (
               <span>{automationConfig.enabled ? 'ON' : 'OFF'}</span>
             )}
+          </button>
+        </div>
+      </div>
+
+      {/* Owner-controlled Website Visitors Display Range */}
+      <div className="space-y-3 rounded-xl border border-zinc-200 bg-white p-4 dark:border-white/10 dark:bg-[#111118]">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <TrendingUp className="h-4 w-4 text-sky-500" />
+            <div>
+              <h3 className="text-sm font-bold text-zinc-900 dark:text-white">
+                Admin Visitor Counter
+              </h3>
+              <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                Shared across all admins inside the Manage panel
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setVEnabled((v) => !v)}
+            className={`inline-flex h-8 min-w-[64px] items-center justify-center rounded-lg px-3 text-xs font-extrabold transition-colors ${
+              vEnabled
+                ? 'bg-emerald-600 text-white hover:bg-emerald-500'
+                : 'bg-zinc-200 text-zinc-700 hover:bg-zinc-300 dark:bg-white/10 dark:text-zinc-300'
+            }`}
+          >
+            {vEnabled ? 'ON' : 'OFF'}
+          </button>
+        </div>
+
+        {/* Live Preview */}
+        <div className="grid grid-cols-3 gap-2 rounded-lg border border-sky-500/20 bg-sky-500/[0.06] p-2.5 text-center dark:bg-sky-500/[0.08]">
+          <div>
+            <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+              Monthly
+            </p>
+            <p className="font-mono text-sm font-extrabold text-zinc-900 tabular-nums dark:text-white">
+              {visitorPreview.monthly.toLocaleString('en-US')}
+            </p>
+          </div>
+          <div>
+            <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+              Today
+            </p>
+            <p className="font-mono text-sm font-extrabold text-zinc-900 tabular-nums dark:text-white">
+              {visitorPreview.daily.toLocaleString('en-US')}
+            </p>
+          </div>
+          <div>
+            <p className="flex items-center justify-center gap-1 text-[10px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+              <Activity className="h-3 w-3 text-emerald-500" />
+              Active
+            </p>
+            <p className="font-mono text-sm font-extrabold text-emerald-600 tabular-nums dark:text-emerald-400">
+              {visitorPreview.live.toLocaleString('en-US')}
+            </p>
+          </div>
+        </div>
+
+        {/* Range Inputs */}
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+          <label className="block">
+            <span className="mb-1 block text-[10px] font-bold text-zinc-500 dark:text-zinc-400">
+              Today Min
+            </span>
+            <input
+              type="number"
+              min="100"
+              value={vDailyMin}
+              onChange={(e) => setVDailyMin(e.target.value)}
+              className="h-8 w-full rounded-md border border-zinc-300 bg-zinc-50 px-2 text-xs font-semibold text-zinc-900 tabular-nums focus:border-sky-500 focus:outline-none dark:border-white/12 dark:bg-[#0B0B10] dark:text-white"
+            />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-[10px] font-bold text-zinc-500 dark:text-zinc-400">
+              Today Max
+            </span>
+            <input
+              type="number"
+              min="100"
+              value={vDailyMax}
+              onChange={(e) => setVDailyMax(e.target.value)}
+              className="h-8 w-full rounded-md border border-zinc-300 bg-zinc-50 px-2 text-xs font-semibold text-zinc-900 tabular-nums focus:border-sky-500 focus:outline-none dark:border-white/12 dark:bg-[#0B0B10] dark:text-white"
+            />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-[10px] font-bold text-zinc-500 dark:text-zinc-400">
+              Monthly Min
+            </span>
+            <input
+              type="number"
+              min="500"
+              value={vMonthlyMin}
+              onChange={(e) => setVMonthlyMin(e.target.value)}
+              className="h-8 w-full rounded-md border border-zinc-300 bg-zinc-50 px-2 text-xs font-semibold text-zinc-900 tabular-nums focus:border-sky-500 focus:outline-none dark:border-white/12 dark:bg-[#0B0B10] dark:text-white"
+            />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-[10px] font-bold text-zinc-500 dark:text-zinc-400">
+              Monthly Max
+            </span>
+            <input
+              type="number"
+              min="500"
+              value={vMonthlyMax}
+              onChange={(e) => setVMonthlyMax(e.target.value)}
+              className="h-8 w-full rounded-md border border-zinc-300 bg-zinc-50 px-2 text-xs font-semibold text-zinc-900 tabular-nums focus:border-sky-500 focus:outline-none dark:border-white/12 dark:bg-[#0B0B10] dark:text-white"
+            />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-[10px] font-bold text-zinc-500 dark:text-zinc-400">
+              Active Min
+            </span>
+            <input
+              type="number"
+              min="1"
+              value={vLiveMin}
+              onChange={(e) => setVLiveMin(e.target.value)}
+              className="h-8 w-full rounded-md border border-zinc-300 bg-zinc-50 px-2 text-xs font-semibold text-zinc-900 tabular-nums focus:border-sky-500 focus:outline-none dark:border-white/12 dark:bg-[#0B0B10] dark:text-white"
+            />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-[10px] font-bold text-zinc-500 dark:text-zinc-400">
+              Active Max
+            </span>
+            <input
+              type="number"
+              min="1"
+              value={vLiveMax}
+              onChange={(e) => setVLiveMax(e.target.value)}
+              className="h-8 w-full rounded-md border border-zinc-300 bg-zinc-50 px-2 text-xs font-semibold text-zinc-900 tabular-nums focus:border-sky-500 focus:outline-none dark:border-white/12 dark:bg-[#0B0B10] dark:text-white"
+            />
+          </label>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => applyVisitorPreset('lower')}
+              className="rounded-md border border-zinc-300 px-2.5 py-1 text-[10px] font-bold text-zinc-600 hover:border-sky-400 dark:border-white/12 dark:text-zinc-300"
+            >
+              Lower
+            </button>
+            <button
+              type="button"
+              onClick={() => applyVisitorPreset('default')}
+              className="rounded-md border border-zinc-300 px-2.5 py-1 text-[10px] font-bold text-zinc-600 hover:border-sky-400 dark:border-white/12 dark:text-zinc-300"
+            >
+              15k–20k / 60k–100k
+            </button>
+            <button
+              type="button"
+              onClick={() => applyVisitorPreset('higher')}
+              className="rounded-md border border-zinc-300 px-2.5 py-1 text-[10px] font-bold text-zinc-600 hover:border-sky-400 dark:border-white/12 dark:text-zinc-300"
+            >
+              Higher
+            </button>
+          </div>
+
+          <button
+            type="button"
+            disabled={savingVisitors}
+            onClick={handleSaveVisitors}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-sky-600 px-4 text-xs font-bold text-white transition-colors hover:bg-sky-500 disabled:opacity-50"
+          >
+            {savingVisitors ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Check className="h-3.5 w-3.5" />
+            )}
+            <span>Save Visitors</span>
           </button>
         </div>
       </div>

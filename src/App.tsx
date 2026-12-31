@@ -35,14 +35,17 @@ import {
 } from './lib/firebase';
 import {
   DEFAULT_AUTOMATION_CONFIG,
+  DEFAULT_VISITOR_CONFIG,
   loadAutomationConfig,
   runAutomationCatchUp,
   subscribeAdminMembers,
   subscribeAdminTasks,
-  subscribeCurrentUserAdminAccess,
+  subscribeCurrentAdminMember,
+  subscribeVisitorStatsConfig,
   type AdminMember,
   type AdminTask,
   type AutomationConfig,
+  type VisitorStatsConfig,
 } from './lib/team';
 import {
   deleteGameReport,
@@ -385,10 +388,14 @@ export default function App() {
   const [pendingAdminVerify, setPendingAdminVerify] = useState(false);
   const [sendingVerify, setSendingVerify] = useState(false);
   const [adminMembers, setAdminMembers] = useState<AdminMember[]>([]);
+  const [currentAdminMember, setCurrentAdminMember] = useState<AdminMember | null>(null);
   const [adminTasks, setAdminTasks] = useState<AdminTask[]>([]);
   const [adminTasksLoaded, setAdminTasksLoaded] = useState(false);
   const [automationConfig, setAutomationConfig] = useState<AutomationConfig>(() => ({
     ...DEFAULT_AUTOMATION_CONFIG,
+  }));
+  const [visitorConfig, setVisitorConfig] = useState<VisitorStatsConfig>(() => ({
+    ...DEFAULT_VISITOR_CONFIG,
   }));
   const catchUpRanRef = useRef<string | null>(null);
 
@@ -760,24 +767,28 @@ export default function App() {
     };
   }, [user, showToast]);
 
-  // Real-time delegated admin access listener whenever a non-owner signs in
+  // Real-time delegated admin access + live balance listener whenever a non-owner signs in
   useEffect(() => {
     if (!user || !user.email) {
       setDelegatedAdminAllowed(false);
       setPendingAdminVerify(false);
+      setCurrentAdminMember(null);
       catchUpRanRef.current = null;
       return;
     }
     if (isOwnerUser(user)) {
       setDelegatedAdminAllowed(true);
       setPendingAdminVerify(false);
+      setCurrentAdminMember(null);
       return;
     }
     let notifiedAllowed = false;
     let warnedUnverified = false;
-    const unsub = subscribeCurrentUserAdminAccess(
+    const unsub = subscribeCurrentAdminMember(
       user.email,
-      (allowed) => {
+      (member) => {
+        setCurrentAdminMember(member);
+        const allowed = Boolean(member && member.enabled !== false);
         if (allowed && !user.emailVerified) {
           setDelegatedAdminAllowed(false);
           setPendingAdminVerify(true);
@@ -802,6 +813,7 @@ export default function App() {
       },
       (err) => {
         setPendingAdminVerify(false);
+        setCurrentAdminMember(null);
         if (/permission|insufficient/i.test(err.message)) {
           showToast('Permission denied checking admin access. Please re-publish firestore.rules.', 'err');
         }
@@ -866,6 +878,9 @@ export default function App() {
         setAdminTasksLoaded(true);
       }
     });
+    const unsubVisitors = subscribeVisitorStatsConfig((cfg) => {
+      if (active) setVisitorConfig(cfg);
+    });
     const unsubMembers = isOwner
       ? subscribeAdminMembers((list) => {
           if (active) setAdminMembers(list);
@@ -876,6 +891,7 @@ export default function App() {
       active = false;
       unsubPayments();
       unsubTasks();
+      unsubVisitors();
       unsubMembers();
     };
   }, [isAdmin, isOwner]);
@@ -2407,10 +2423,13 @@ export default function App() {
           adminDisplayName={resolveEffectiveName(user, userProfile)}
           isOwner={isOwner}
           adminMembers={adminMembers}
+          currentAdminMember={currentAdminMember}
           onAdminMembersChange={setAdminMembers}
           adminTasks={adminTasks}
           automationConfig={automationConfig}
+          visitorConfig={visitorConfig}
           onAutomationSaved={(cfg) => setAutomationConfig(cfg)}
+          onVisitorConfigSaved={(cfg) => setVisitorConfig(cfg)}
           onSavePaymentMethods={async (methods) => {
             const saved = await savePaymentConfig(methods);
             setPaymentMethods(saved.methods);

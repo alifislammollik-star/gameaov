@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
@@ -27,8 +28,10 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
+  TrendingUp,
   Upload,
   Users,
+  Wallet,
   Wand2,
   X,
 } from 'lucide-react';
@@ -51,7 +54,15 @@ import { lockBodyScroll } from '../utils/scrollLock';
 import { AdminPaymentsTab } from './AdminPaymentsTab';
 import { AdminTasksTab } from './AdminTasksTab';
 import { AdminTeamTab } from './AdminTeamTab';
-import type { AdminMember, AdminTask, AutomationConfig } from '../lib/team';
+import {
+  computeLiveBalance,
+  computeVisitorSnapshot,
+  formatBdt,
+  type AdminMember,
+  type AdminTask,
+  type AutomationConfig,
+  type VisitorStatsConfig,
+} from '../lib/team';
 
 export type AdminTab =
   | 'upload'
@@ -102,10 +113,13 @@ interface AdminModalProps {
   adminDisplayName?: string;
   isOwner: boolean;
   adminMembers: AdminMember[];
+  currentAdminMember?: AdminMember | null;
   onAdminMembersChange?: (next: AdminMember[]) => void;
   adminTasks: AdminTask[];
   automationConfig: AutomationConfig;
+  visitorConfig: VisitorStatsConfig;
   onAutomationSaved: (cfg: AutomationConfig) => void;
+  onVisitorConfigSaved: (cfg: VisitorStatsConfig) => void;
   onSavePaymentMethods: (methods: PaymentMethod[]) => Promise<void>;
   onToast?: (msg: string, kind?: 'ok' | 'err') => void;
 }
@@ -223,16 +237,34 @@ export function AdminModal({
   adminDisplayName = '',
   isOwner,
   adminMembers,
+  currentAdminMember = null,
   onAdminMembersChange,
   adminTasks,
   automationConfig,
+  visitorConfig,
   onAutomationSaved,
+  onVisitorConfigSaved,
   onSavePaymentMethods,
   onToast,
 }: AdminModalProps) {
   const safeInitialTab: AdminTab =
     !isOwner && (initialTab === 'team' || initialTab === 'vault') ? 'upload' : initialTab;
   const [tab, setTab] = useState<AdminTab>(editingGame ? 'upload' : safeInitialTab);
+  const [liveTick, setLiveTick] = useState(() => Date.now());
+
+  useEffect(() => {
+    const id = window.setInterval(() => setLiveTick(Date.now()), 2000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const visitorSnapshot = computeVisitorSnapshot(visitorConfig, liveTick);
+  const myLiveBalance = currentAdminMember
+    ? computeLiveBalance(currentAdminMember, liveTick)
+    : 0;
+  const totalTeamBalance = adminMembers.reduce(
+    (sum, m) => sum + computeLiveBalance(m, liveTick),
+    0
+  );
   const pendingPaymentsCount = paymentRequests.filter((r) => r.status === 'pending').length;
   const cleanEmail = adminEmail.trim().toLowerCase();
   const pendingTasksCount = adminTasks.filter(
@@ -1389,6 +1421,89 @@ export function AdminModal({
           )}
         </div>
 
+        {/* Live Visitors & Admin Wallet Strip */}
+        {(visitorConfig.enabled || (!isOwner && currentAdminMember) || (isOwner && adminMembers.length > 0)) && (
+          <div className="grid grid-cols-2 gap-2 border-b border-zinc-200/80 bg-zinc-50/70 px-4 py-2.5 dark:border-white/[0.07] dark:bg-white/[0.02] sm:grid-cols-4 sm:px-6">
+            {visitorConfig.enabled && (
+              <>
+                <div className="flex items-center gap-2 rounded-lg border border-sky-500/20 bg-white px-2.5 py-1.5 dark:bg-[#13131A]">
+                  <TrendingUp className="h-3.5 w-3.5 shrink-0 text-sky-500" />
+                  <div className="min-w-0">
+                    <p className="text-[9px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                      Monthly Visits
+                    </p>
+                    <p className="font-mono text-xs font-extrabold text-zinc-900 tabular-nums dark:text-white">
+                      {visitorSnapshot.monthly.toLocaleString('en-US')}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 rounded-lg border border-orange-500/20 bg-white px-2.5 py-1.5 dark:bg-[#13131A]">
+                  <Users className="h-3.5 w-3.5 shrink-0 text-orange-500" />
+                  <div className="min-w-0">
+                    <p className="text-[9px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                      Today Visitors
+                    </p>
+                    <p className="font-mono text-xs font-extrabold text-zinc-900 tabular-nums dark:text-white">
+                      {visitorSnapshot.daily.toLocaleString('en-US')}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 rounded-lg border border-emerald-500/20 bg-white px-2.5 py-1.5 dark:bg-[#13131A]">
+                  <span className="relative flex h-2.5 w-2.5 shrink-0 items-center justify-center">
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />
+                    <Activity className="relative h-2.5 w-2.5 text-emerald-500" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-[9px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                      Active Now
+                    </p>
+                    <p className="font-mono text-xs font-extrabold text-emerald-600 tabular-nums dark:text-emerald-400">
+                      {visitorSnapshot.live.toLocaleString('en-US')}
+                    </p>
+                  </div>
+                </div>
+              </>
+            )}
+
+            {!isOwner && currentAdminMember ? (
+              <div className="flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/[0.08] px-2.5 py-1.5 dark:bg-emerald-500/[0.12]">
+                <Wallet className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                <div className="min-w-0">
+                  <p className="text-[9px] font-bold uppercase tracking-wider text-emerald-700/80 dark:text-emerald-300/90">
+                    My Balance
+                  </p>
+                  <div className="flex items-baseline gap-1.5">
+                    <span className="font-mono text-xs font-extrabold text-emerald-700 tabular-nums dark:text-emerald-300">
+                      {formatBdt(myLiveBalance)}
+                    </span>
+                    {currentAdminMember.enabled && currentAdminMember.balanceRatePerHour > 0 && (
+                      <span className="text-[9px] font-semibold text-emerald-600/90 tabular-nums dark:text-emerald-400">
+                        +৳{currentAdminMember.balanceRatePerHour}/hr
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ) : isOwner && adminMembers.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => setTab('team')}
+                className="flex items-center gap-2 rounded-lg border border-emerald-500/25 bg-emerald-500/[0.07] px-2.5 py-1.5 text-left transition-colors hover:bg-emerald-500/[0.12]"
+              >
+                <Wallet className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                <div className="min-w-0">
+                  <p className="text-[9px] font-bold uppercase tracking-wider text-emerald-700/80 dark:text-emerald-300/90">
+                    Team Balance
+                  </p>
+                  <p className="font-mono text-xs font-extrabold text-emerald-700 tabular-nums dark:text-emerald-300">
+                    {formatBdt(totalTeamBalance)}
+                  </p>
+                </div>
+              </button>
+            ) : null}
+          </div>
+        )}
+
         {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto p-5 sm:p-6">
           {tab === 'upload' && (
@@ -2339,9 +2454,11 @@ export function AdminModal({
               ownerEmail={adminEmail}
               members={adminMembers}
               automationConfig={automationConfig}
+              visitorConfig={visitorConfig}
               allGames={allGames}
               onMembersChange={onAdminMembersChange}
               onAutomationSaved={onAutomationSaved}
+              onVisitorConfigSaved={onVisitorConfigSaved}
               onToast={onToast}
             />
           )}

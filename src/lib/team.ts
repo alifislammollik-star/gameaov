@@ -18,6 +18,39 @@ export interface AdminMember {
   enabled: boolean;
   addedBy: string;
   addedAt: string;
+  balanceBase: number;
+  balanceUpdatedAt: number;
+  balanceRatePerHour: number;
+}
+
+export const DEFAULT_ADMIN_RATE_PER_HOUR = 2.5;
+
+export interface VisitorStatsConfig {
+  enabled: boolean;
+  dailyMin: number;
+  dailyMax: number;
+  monthlyMin: number;
+  monthlyMax: number;
+  liveMin: number;
+  liveMax: number;
+  updatedAt: string;
+}
+
+export const DEFAULT_VISITOR_CONFIG: VisitorStatsConfig = {
+  enabled: true,
+  dailyMin: 15000,
+  dailyMax: 20000,
+  monthlyMin: 60000,
+  monthlyMax: 100000,
+  liveMin: 110,
+  liveMax: 290,
+  updatedAt: '',
+};
+
+export interface VisitorSnapshot {
+  monthly: number;
+  daily: number;
+  live: number;
 }
 
 export type AdminTaskType =
@@ -72,6 +105,55 @@ export const DEFAULT_AUTOMATION_CONFIG: AutomationConfig = {
 };
 
 const AUTOMATION_DOC_REF = () => doc(db, 'automationConfig', 'main');
+const VISITORS_DOC_REF = () => doc(db, 'automationConfig', 'visitors');
+
+function parseMemberDoc(docId: string, d: Record<string, unknown>): AdminMember {
+  const email = normalizeEmail(typeof d.email === 'string' ? d.email : docId);
+  const rawBase = typeof d.balanceBase === 'number' && Number.isFinite(d.balanceBase)
+    ? Math.max(0, d.balanceBase)
+    : 0;
+  const rawUpdated = typeof d.balanceUpdatedAt === 'number' && Number.isFinite(d.balanceUpdatedAt) && d.balanceUpdatedAt > 0
+    ? d.balanceUpdatedAt
+    : Date.now();
+  const rawRate = typeof d.balanceRatePerHour === 'number' && Number.isFinite(d.balanceRatePerHour)
+    ? Math.max(0, d.balanceRatePerHour)
+    : DEFAULT_ADMIN_RATE_PER_HOUR;
+  return {
+    email,
+    label: typeof d.label === 'string' ? d.label : 'Admin',
+    enabled: d.enabled !== false,
+    addedBy: typeof d.addedBy === 'string' ? d.addedBy : OWNER_EMAIL,
+    addedAt: typeof d.addedAt === 'string' ? d.addedAt : '',
+    balanceBase: rawBase,
+    balanceUpdatedAt: rawUpdated,
+    balanceRatePerHour: rawRate,
+  };
+}
+
+export function computeLiveBalance(
+  member: Pick<AdminMember, 'balanceBase' | 'balanceUpdatedAt' | 'balanceRatePerHour' | 'enabled'>,
+  nowMs = Date.now()
+): number {
+  const base = Number.isFinite(member.balanceBase) ? Math.max(0, member.balanceBase) : 0;
+  if (!member.enabled) return base;
+  const rate = Number.isFinite(member.balanceRatePerHour) ? Math.max(0, member.balanceRatePerHour) : 0;
+  if (rate <= 0) return base;
+  const start = Number.isFinite(member.balanceUpdatedAt) && member.balanceUpdatedAt > 0
+    ? member.balanceUpdatedAt
+    : nowMs;
+  const elapsedHours = Math.max(0, (nowMs - start) / 3600000);
+  // Cap single un-synced accumulation stretch softly at 90 days so legacy docs never jump wildly
+  const safeHours = Math.min(elapsedHours, 24 * 90);
+  return base + safeHours * rate;
+}
+
+export function formatBdt(amount: number): string {
+  const safe = Number.isFinite(amount) ? Math.max(0, amount) : 0;
+  return `৳${safe.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
 
 export function normalizeEmail(raw: string): string {
   return raw.trim().toLowerCase();
@@ -129,24 +211,48 @@ export function subscribeCurrentUserAdminAccess(
   );
 }
 
+/**
+ * Real-time listener for the signed-in user's own adminEmails/{email} record
+ * (access status + live accumulating balance config).
+ */
+export function subscribeCurrentAdminMember(
+  rawEmail: string,
+  onChange: (member: AdminMember | null) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const email = normalizeEmail(rawEmail);
+  if (!email || email === OWNER_EMAIL.toLowerCase()) {
+    onChange(null);
+    return () => {};
+  }
+  return onSnapshot(
+    doc(db, 'adminEmails', email),
+    (snap) => {
+      if (!snap.exists()) {
+        onChange(null);
+        return;
+      }
+      onChange(parseMemberDoc(snap.id, snap.data() as Record<string, unknown>));
+    },
+    (err) => {
+      console.warn('Could not read adminEmails doc:', err);
+      onError?.(err instanceof Error ? err : new Error(String(err)));
+      onChange(null);
+    }
+  );
+}
+
 function mapAdminMembersSnapshot(
   forEach: (cb: (id: string, data: Record<string, unknown>) => void) => void
 ): AdminMember[] {
   const byEmail = new Map<string, { member: AdminMember; canonical: boolean }>();
   forEach((docId, d) => {
-    const email = normalizeEmail(typeof d.email === 'string' ? d.email : docId);
-    if (!email || email === OWNER_EMAIL.toLowerCase()) return;
-    const canonical = docId === email;
-    const member: AdminMember = {
-      email,
-      label: typeof d.label === 'string' ? d.label : 'Admin',
-      enabled: d.enabled !== false,
-      addedBy: typeof d.addedBy === 'string' ? d.addedBy : OWNER_EMAIL,
-      addedAt: typeof d.addedAt === 'string' ? d.addedAt : '',
-    };
-    const prev = byEmail.get(email);
+    const member = parseMemberDoc(docId, d);
+    if (!member.email || member.email === OWNER_EMAIL.toLowerCase()) return;
+    const canonical = docId === member.email;
+    const prev = byEmail.get(member.email);
     if (!prev || (canonical && !prev.canonical)) {
-      byEmail.set(email, { member, canonical });
+      byEmail.set(member.email, { member, canonical });
     }
   });
   const list = Array.from(byEmail.values()).map((entry) => entry.member);
@@ -197,6 +303,9 @@ export async function addAdminMember(
     enabled: true,
     addedBy: normalizeEmail(addedBy) || OWNER_EMAIL,
     addedAt: new Date().toISOString(),
+    balanceBase: 0,
+    balanceUpdatedAt: Date.now(),
+    balanceRatePerHour: DEFAULT_ADMIN_RATE_PER_HOUR,
   };
   await setDoc(doc(db, 'adminEmails', email), member);
   return member;
@@ -214,12 +323,141 @@ export async function toggleAdminMember(email: string, enabled: boolean): Promis
   );
 }
 
+export async function updateAdminBalance(
+  email: string,
+  nextBalanceBase: number,
+  nextRatePerHour: number
+): Promise<{ balanceBase: number; balanceUpdatedAt: number; balanceRatePerHour: number }> {
+  const clean = normalizeEmail(email);
+  if (!clean || clean === OWNER_EMAIL.toLowerCase()) {
+    throw new Error('Owner account cannot be modified.');
+  }
+  const balanceBase = Math.max(0, Math.round(nextBalanceBase * 100) / 100);
+  const balanceRatePerHour = Math.max(0, Math.round(nextRatePerHour * 100) / 100);
+  const balanceUpdatedAt = Date.now();
+  await setDoc(
+    doc(db, 'adminEmails', clean),
+    {
+      email: clean,
+      balanceBase,
+      balanceUpdatedAt,
+      balanceRatePerHour,
+    },
+    { merge: true }
+  );
+  return { balanceBase, balanceUpdatedAt, balanceRatePerHour };
+}
+
 export async function removeAdminMember(email: string): Promise<void> {
   const clean = normalizeEmail(email);
   if (!clean || clean === OWNER_EMAIL.toLowerCase()) {
     throw new Error('Owner account cannot be removed.');
   }
   await deleteDoc(doc(db, 'adminEmails', clean));
+}
+
+function sanitizeVisitorConfig(raw: unknown): VisitorStatsConfig {
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_VISITOR_CONFIG };
+  const d = raw as Record<string, unknown>;
+  const num = (v: unknown, fallback: number, min: number, max: number) =>
+    typeof v === 'number' && Number.isFinite(v)
+      ? Math.max(min, Math.min(max, Math.round(v)))
+      : fallback;
+
+  const dailyMin = num(d.dailyMin, DEFAULT_VISITOR_CONFIG.dailyMin, 100, 5000000);
+  const dailyMax = Math.max(dailyMin, num(d.dailyMax, DEFAULT_VISITOR_CONFIG.dailyMax, dailyMin, 10000000));
+  const monthlyMin = num(d.monthlyMin, DEFAULT_VISITOR_CONFIG.monthlyMin, 500, 50000000);
+  const monthlyMax = Math.max(monthlyMin, num(d.monthlyMax, DEFAULT_VISITOR_CONFIG.monthlyMax, monthlyMin, 100000000));
+  const liveMin = num(d.liveMin, DEFAULT_VISITOR_CONFIG.liveMin, 1, 50000);
+  const liveMax = Math.max(liveMin, num(d.liveMax, DEFAULT_VISITOR_CONFIG.liveMax, liveMin, 100000));
+
+  return {
+    enabled: d.enabled !== false,
+    dailyMin,
+    dailyMax,
+    monthlyMin,
+    monthlyMax,
+    liveMin,
+    liveMax,
+    updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt : '',
+  };
+}
+
+export function subscribeVisitorStatsConfig(
+  onChange: (cfg: VisitorStatsConfig) => void
+): Unsubscribe {
+  return onSnapshot(
+    VISITORS_DOC_REF(),
+    (snap) => {
+      onChange(snap.exists() ? sanitizeVisitorConfig(snap.data()) : { ...DEFAULT_VISITOR_CONFIG });
+    },
+    () => {
+      // Fall back to defaults silently if unavailable
+    }
+  );
+}
+
+export async function saveVisitorStatsConfig(
+  cfg: Omit<VisitorStatsConfig, 'updatedAt'>
+): Promise<VisitorStatsConfig> {
+  const next: VisitorStatsConfig = {
+    ...sanitizeVisitorConfig(cfg),
+    updatedAt: new Date().toISOString(),
+  };
+  await setDoc(VISITORS_DOC_REF(), next, { merge: true });
+  return next;
+}
+
+function seededUnit(seed: number): number {
+  const x = Math.sin(seed * 12.9898 + 78.233) * 43758.5453;
+  return x - Math.floor(x);
+}
+
+/**
+ * Computes consistent, smooth visitor counts shared across all admin browsers
+ * using time-seeded progression inside the Owner-configured min/max ranges.
+ */
+export function computeVisitorSnapshot(
+  cfg: VisitorStatsConfig,
+  nowMs = Date.now()
+): VisitorSnapshot {
+  const dt = new Date(nowMs);
+  const year = dt.getFullYear();
+  const month = dt.getMonth() + 1;
+  const day = dt.getDate();
+  const daysInMonth = new Date(year, month, 0).getDate();
+  const minutesToday = dt.getHours() * 60 + dt.getMinutes();
+  const dayFraction = minutesToday / 1440;
+
+  // Daily count stays smoothly within [dailyMin, dailyMax] with gentle wave across the day
+  const daySeed = year * 10000 + month * 100 + day;
+  const dayTargetBias = seededUnit(daySeed);
+  const intradayWave = 0.25 + 0.75 * Math.sin(Math.min(1, Math.max(0, dayFraction)) * Math.PI * 0.85);
+  const dailyRange = Math.max(0, cfg.dailyMax - cfg.dailyMin);
+  const daily = Math.round(
+    cfg.dailyMin + dailyRange * Math.min(1, Math.max(0, dayTargetBias * 0.45 + intradayWave * 0.55))
+  );
+
+  // Monthly count progresses realistically from monthlyMin toward monthlyMax across the month
+  const monthSeed = year * 100 + month;
+  const monthProgress = Math.min(1, (day - 1 + dayFraction) / Math.max(1, daysInMonth));
+  const monthJitter = (seededUnit(monthSeed * 31 + day) - 0.5) * 0.08;
+  const monthRange = Math.max(0, cfg.monthlyMax - cfg.monthlyMin);
+  const monthly = Math.round(
+    cfg.monthlyMin + monthRange * Math.min(1, Math.max(0.08, monthProgress * 0.88 + 0.08 + monthJitter))
+  );
+
+  // Live active visitors fluctuates gently every 15 seconds
+  const liveBucket = Math.floor(nowMs / 15000);
+  const liveNoise = (seededUnit(liveBucket) * 0.6 + seededUnit(liveBucket - 1) * 0.4);
+  const liveRange = Math.max(0, cfg.liveMax - cfg.liveMin);
+  const live = Math.round(cfg.liveMin + liveRange * liveNoise);
+
+  return {
+    monthly: Math.max(0, monthly),
+    daily: Math.max(0, daily),
+    live: Math.max(1, live),
+  };
 }
 
 export async function loadAutomationConfig(): Promise<AutomationConfig> {
