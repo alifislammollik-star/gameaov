@@ -48,6 +48,18 @@ import {
   type VisitorStatsConfig,
 } from './lib/team';
 import {
+  capturePendingReferralFromUrl,
+  claimPendingReferralSignup,
+  makeReferralCode,
+  recordReferralVisitClick,
+  subscribeAllReferrals,
+  subscribeAllUsersDirectory,
+  subscribeMyReferral,
+  syncOwnReferralDoc,
+  type DirectoryUser,
+  type ReferralDoc,
+} from './lib/referrals';
+import {
   deleteGameReport,
   loadAllGameStatsSummary,
   loadAllReports,
@@ -397,6 +409,10 @@ export default function App() {
   const [visitorConfig, setVisitorConfig] = useState<VisitorStatsConfig>(() => ({
     ...DEFAULT_VISITOR_CONFIG,
   }));
+  const [myReferralDoc, setMyReferralDoc] = useState<ReferralDoc | null>(null);
+  const [allReferrals, setAllReferrals] = useState<ReferralDoc[]>([]);
+  const [directoryUsers, setDirectoryUsers] = useState<DirectoryUser[]>([]);
+  const [accountsError, setAccountsError] = useState<string | null>(null);
   const catchUpRanRef = useRef<string | null>(null);
 
   // Language Translator (English default)
@@ -423,6 +439,7 @@ export default function App() {
     () => isAdminUser(user, delegatedAdminAllowed),
     [user, delegatedAdminAllowed]
   );
+  const myReferralCode = useMemo(() => (user ? makeReferralCode(user.uid) : ''), [user]);
   const openReportsCount = useMemo(
     () => reports.filter((r) => r.status === 'open').length,
     [reports]
@@ -593,6 +610,32 @@ export default function App() {
     });
     return () => unsub();
   }, [showToast]);
+
+  // Capture any ?ref= referral code on landing and track one click per session
+  useEffect(() => {
+    const code = capturePendingReferralFromUrl();
+    if (code) {
+      recordReferralVisitClick(code).catch(() => {});
+    }
+  }, []);
+
+  // Listen to signed-in user's own referral stats & keep referral metadata synced
+  useEffect(() => {
+    if (!user) {
+      setMyReferralDoc(null);
+      return;
+    }
+    const code = makeReferralCode(user.uid);
+    const name = resolveEffectiveName(user, userProfile);
+    syncOwnReferralDoc(user, name, isAdmin).catch(() => {});
+    claimPendingReferralSignup(user).catch(() => {});
+    const unsub = subscribeMyReferral(code, (docData) => {
+      setMyReferralDoc(docData);
+    });
+    return () => {
+      unsub();
+    };
+  }, [user, userProfile, isAdmin]);
 
   const writeCatalogCache = useCallback((entries: { game: Game; serial: number }[]) => {
     try {
@@ -881,6 +924,28 @@ export default function App() {
     const unsubVisitors = subscribeVisitorStatsConfig((cfg) => {
       if (active) setVisitorConfig(cfg);
     });
+    const unsubReferrals = subscribeAllReferrals(
+      (list) => {
+        if (active) setAllReferrals(list);
+      },
+      () => {}
+    );
+    const unsubUsers = subscribeAllUsersDirectory(
+      (list) => {
+        if (active) {
+          setDirectoryUsers(list);
+          setAccountsError(null);
+        }
+      },
+      (err) => {
+        if (!active) return;
+        if (/permission|insufficient/i.test(err.message)) {
+          setAccountsError(
+            'Publish the updated firestore.rules in Firebase Console to view all logged-in accounts & referral totals live.'
+          );
+        }
+      }
+    );
     const unsubMembers = isOwner
       ? subscribeAdminMembers((list) => {
           if (active) setAdminMembers(list);
@@ -892,6 +957,8 @@ export default function App() {
       unsubPayments();
       unsubTasks();
       unsubVisitors();
+      unsubReferrals();
+      unsubUsers();
       unsubMembers();
     };
   }, [isAdmin, isOwner]);
@@ -2334,6 +2401,7 @@ export default function App() {
           paymentMethods={paymentMethods}
           user={user}
           userProfile={userProfile}
+          referralCode={myReferralCode}
           t={t}
           cachedDetails={detailsCache[selectedGame.id]}
           initialDownloads={statsMap[selectedGame.id]?.downloads ?? 0}
@@ -2430,6 +2498,11 @@ export default function App() {
           visitorConfig={visitorConfig}
           onAutomationSaved={(cfg) => setAutomationConfig(cfg)}
           onVisitorConfigSaved={(cfg) => setVisitorConfig(cfg)}
+          myReferralCode={myReferralCode}
+          myReferralDoc={myReferralDoc}
+          allReferrals={allReferrals}
+          directoryUsers={directoryUsers}
+          accountsError={accountsError}
           onSavePaymentMethods={async (methods) => {
             const saved = await savePaymentConfig(methods);
             setPaymentMethods(saved.methods);
@@ -2465,6 +2538,7 @@ export default function App() {
         <ProfileModal
           user={user}
           userProfile={userProfile}
+          referralDoc={myReferralDoc}
           onProfileUpdated={(updated) => setUserProfile(updated)}
           onClose={() => setProfileOpen(false)}
           onToast={showToast}

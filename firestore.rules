@@ -43,9 +43,27 @@ service cloud.firestore {
       allow create, update, delete: if isAdmin();
     }
 
-    // Per-account saved library — strictly private to the owning user
+    // Per-account saved library & profile — private writes to owner; Owner/Admins can read directory for counts
     match /users/{uid} {
-      allow read, create, update, delete: if isSignedIn() && request.auth.uid == uid;
+      allow read: if isAdmin() || (isSignedIn() && request.auth.uid == uid);
+      allow create, update, delete: if isSignedIn() && request.auth.uid == uid;
+    }
+
+    // Referral links, clicks, signups & level stats
+    match /referrals/{refCode} {
+      allow read: if true;
+      allow create: if isSignedIn()
+        && request.resource.data.keys().hasOnly([
+          'code', 'ownerUid', 'ownerEmail', 'ownerName', 'isAdmin', 'clicks', 'signups', 'updatedAt'
+        ]);
+      allow update: if (isSignedIn()
+          && request.resource.data.keys().hasOnly([
+            'code', 'ownerUid', 'ownerEmail', 'ownerName', 'isAdmin', 'clicks', 'signups', 'updatedAt'
+          ]))
+        || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['clicks', 'updatedAt'])
+          && request.resource.data.clicks is number
+          && request.resource.data.clicks == resource.data.clicks + 1);
+      allow delete: if isOwner();
     }
 
     // Public game engagement counters (downloads, likesCount, ratingSum, ratingCount)

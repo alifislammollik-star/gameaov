@@ -21,9 +21,11 @@ export interface AdminMember {
   balanceBase: number;
   balanceUpdatedAt: number;
   balanceRatePerHour: number;
+  taskReward: number;
 }
 
-export const DEFAULT_ADMIN_RATE_PER_HOUR = 2.5;
+export const DEFAULT_ADMIN_RATE_PER_HOUR = 0.05;
+export const DEFAULT_TASK_REWARD = 0.25;
 
 export interface VisitorStatsConfig {
   enabled: boolean;
@@ -42,7 +44,7 @@ export const DEFAULT_VISITOR_CONFIG: VisitorStatsConfig = {
   dailyMax: 20000,
   monthlyMin: 60000,
   monthlyMax: 100000,
-  liveMin: 110,
+  liveMin: 35,
   liveMax: 290,
   updatedAt: '',
 };
@@ -114,10 +116,13 @@ function parseMemberDoc(docId: string, d: Record<string, unknown>): AdminMember 
     : 0;
   const rawUpdated = typeof d.balanceUpdatedAt === 'number' && Number.isFinite(d.balanceUpdatedAt) && d.balanceUpdatedAt > 0
     ? d.balanceUpdatedAt
-    : Date.now();
+    : 0;
   const rawRate = typeof d.balanceRatePerHour === 'number' && Number.isFinite(d.balanceRatePerHour)
     ? Math.max(0, d.balanceRatePerHour)
     : DEFAULT_ADMIN_RATE_PER_HOUR;
+  const rawTaskReward = typeof d.taskReward === 'number' && Number.isFinite(d.taskReward)
+    ? Math.max(0, d.taskReward)
+    : DEFAULT_TASK_REWARD;
   return {
     email,
     label: typeof d.label === 'string' ? d.label : 'Admin',
@@ -127,29 +132,61 @@ function parseMemberDoc(docId: string, d: Record<string, unknown>): AdminMember 
     balanceBase: rawBase,
     balanceUpdatedAt: rawUpdated,
     balanceRatePerHour: rawRate,
+    taskReward: rawTaskReward,
   };
 }
 
+export function countCompletedTasksSince(
+  tasks: AdminTask[] | undefined,
+  rawEmail: string,
+  sinceMs = 0
+): number {
+  if (!tasks || tasks.length === 0) return 0;
+  const cleanEmail = normalizeEmail(rawEmail);
+  if (!cleanEmail) return 0;
+  let count = 0;
+  for (const t of tasks) {
+    if (t.status !== 'accepted') continue;
+    if (normalizeEmail(t.handledBy || '') !== cleanEmail) continue;
+    const handledMs = t.handledAt ? Date.parse(t.handledAt) : 0;
+    if (sinceMs > 0 && (!handledMs || Number.isNaN(handledMs) || handledMs <= sinceMs)) {
+      continue;
+    }
+    count++;
+  }
+  return count;
+}
+
 export function computeLiveBalance(
-  member: Pick<AdminMember, 'balanceBase' | 'balanceUpdatedAt' | 'balanceRatePerHour' | 'enabled'>,
+  member: Pick<
+    AdminMember,
+    'email' | 'balanceBase' | 'balanceUpdatedAt' | 'balanceRatePerHour' | 'taskReward' | 'enabled'
+  >,
+  tasks?: AdminTask[],
   nowMs = Date.now()
 ): number {
   const base = Number.isFinite(member.balanceBase) ? Math.max(0, member.balanceBase) : 0;
   if (!member.enabled) return base;
+
   const rate = Number.isFinite(member.balanceRatePerHour) ? Math.max(0, member.balanceRatePerHour) : 0;
-  if (rate <= 0) return base;
-  const start = Number.isFinite(member.balanceUpdatedAt) && member.balanceUpdatedAt > 0
-    ? member.balanceUpdatedAt
-    : nowMs;
-  const elapsedHours = Math.max(0, (nowMs - start) / 3600000);
-  // Cap single un-synced accumulation stretch softly at 90 days so legacy docs never jump wildly
-  const safeHours = Math.min(elapsedHours, 24 * 90);
-  return base + safeHours * rate;
+  let timeBonus = 0;
+  if (rate > 0 && Number.isFinite(member.balanceUpdatedAt) && member.balanceUpdatedAt > 0) {
+    const elapsedHours = Math.max(0, (nowMs - member.balanceUpdatedAt) / 3600000);
+    // Cap single un-synced stretch at 90 days so legacy docs never jump wildly
+    timeBonus = Math.min(elapsedHours, 24 * 90) * rate;
+  }
+
+  const reward = Number.isFinite(member.taskReward) ? Math.max(0, member.taskReward) : 0;
+  const completedCount =
+    reward > 0 ? countCompletedTasksSince(tasks, member.email, member.balanceUpdatedAt) : 0;
+  const taskBonus = completedCount * reward;
+
+  return base + timeBonus + taskBonus;
 }
 
-export function formatBdt(amount: number): string {
+export function formatUsd(amount: number): string {
   const safe = Number.isFinite(amount) ? Math.max(0, amount) : 0;
-  return `৳${safe.toLocaleString('en-US', {
+  return `$${safe.toLocaleString('en-US', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
@@ -306,6 +343,7 @@ export async function addAdminMember(
     balanceBase: 0,
     balanceUpdatedAt: Date.now(),
     balanceRatePerHour: DEFAULT_ADMIN_RATE_PER_HOUR,
+    taskReward: DEFAULT_TASK_REWARD,
   };
   await setDoc(doc(db, 'adminEmails', email), member);
   return member;
@@ -326,14 +364,21 @@ export async function toggleAdminMember(email: string, enabled: boolean): Promis
 export async function updateAdminBalance(
   email: string,
   nextBalanceBase: number,
-  nextRatePerHour: number
-): Promise<{ balanceBase: number; balanceUpdatedAt: number; balanceRatePerHour: number }> {
+  nextRatePerHour: number,
+  nextTaskReward = DEFAULT_TASK_REWARD
+): Promise<{
+  balanceBase: number;
+  balanceUpdatedAt: number;
+  balanceRatePerHour: number;
+  taskReward: number;
+}> {
   const clean = normalizeEmail(email);
   if (!clean || clean === OWNER_EMAIL.toLowerCase()) {
     throw new Error('Owner account cannot be modified.');
   }
   const balanceBase = Math.max(0, Math.round(nextBalanceBase * 100) / 100);
   const balanceRatePerHour = Math.max(0, Math.round(nextRatePerHour * 100) / 100);
+  const taskReward = Math.max(0, Math.round(nextTaskReward * 100) / 100);
   const balanceUpdatedAt = Date.now();
   await setDoc(
     doc(db, 'adminEmails', clean),
@@ -342,10 +387,11 @@ export async function updateAdminBalance(
       balanceBase,
       balanceUpdatedAt,
       balanceRatePerHour,
+      taskReward,
     },
     { merge: true }
   );
-  return { balanceBase, balanceUpdatedAt, balanceRatePerHour };
+  return { balanceBase, balanceUpdatedAt, balanceRatePerHour, taskReward };
 }
 
 export async function removeAdminMember(email: string): Promise<void> {
@@ -414,44 +460,92 @@ function seededUnit(seed: number): number {
 }
 
 /**
+ * Asia/Dhaka (UTC+6) realistic traffic curve multiplier in [0.06, 1.0]:
+ * - Deep night (01:00–06:00): drops very low
+ * - Morning (06:00–12:00): climbs steadily
+ * - Afternoon (12:00–18:00): solid daytime level
+ * - Prime evening (18:00–23:30): rises near peak (occasionally hitting max)
+ * - Late night (23:30–01:00): drops steeply
+ */
+function getAsiaActivityCurve(asiaHourFloat: number): number {
+  const h = ((asiaHourFloat % 24) + 24) % 24;
+  // Keyframe curve [hour, level 0..1]
+  const pts: [number, number][] = [
+    [0, 0.28],
+    [1.5, 0.14],
+    [3.5, 0.06],
+    [5.5, 0.1],
+    [7.5, 0.28],
+    [10, 0.52],
+    [13, 0.68],
+    [16, 0.64],
+    [19, 0.84],
+    [21.25, 0.98],
+    [22.75, 0.72],
+    [24, 0.28],
+  ];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [h0, v0] = pts[i];
+    const [h1, v1] = pts[i + 1];
+    if (h >= h0 && h <= h1) {
+      const t = (h - h0) / (h1 - h0);
+      // Smoothstep easing between keyframes
+      const s = t * t * (3 - 2 * t);
+      return v0 + (v1 - v0) * s;
+    }
+  }
+  return 0.4;
+}
+
+/**
  * Computes consistent, smooth visitor counts shared across all admin browsers
- * using time-seeded progression inside the Owner-configured min/max ranges.
+ * anchored to Asia/Dhaka (UTC+6) day/night traffic patterns.
  */
 export function computeVisitorSnapshot(
   cfg: VisitorStatsConfig,
   nowMs = Date.now()
 ): VisitorSnapshot {
-  const dt = new Date(nowMs);
-  const year = dt.getFullYear();
-  const month = dt.getMonth() + 1;
-  const day = dt.getDate();
-  const daysInMonth = new Date(year, month, 0).getDate();
-  const minutesToday = dt.getHours() * 60 + dt.getMinutes();
-  const dayFraction = minutesToday / 1440;
+  // Shift epoch by UTC+6 so Asia day/night cycle is identical from every device worldwide
+  const ASIA_OFFSET_MS = 6 * 60 * 60 * 1000;
+  const asiaDate = new Date(nowMs + ASIA_OFFSET_MS);
+  const year = asiaDate.getUTCFullYear();
+  const month = asiaDate.getUTCMonth() + 1;
+  const day = asiaDate.getUTCDate();
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const asiaHourFloat =
+    asiaDate.getUTCHours() + asiaDate.getUTCMinutes() / 60 + asiaDate.getUTCSeconds() / 3600;
+  const dayFraction = asiaHourFloat / 24;
 
-  // Daily count stays smoothly within [dailyMin, dailyMax] with gentle wave across the day
+  const asiaCurve = getAsiaActivityCurve(asiaHourFloat);
+
+  // Daily count stays smoothly within [dailyMin, dailyMax], quieter at night & peaking during day/evening
   const daySeed = year * 10000 + month * 100 + day;
-  const dayTargetBias = seededUnit(daySeed);
-  const intradayWave = 0.25 + 0.75 * Math.sin(Math.min(1, Math.max(0, dayFraction)) * Math.PI * 0.85);
+  const dayBias = seededUnit(daySeed);
   const dailyRange = Math.max(0, cfg.dailyMax - cfg.dailyMin);
-  const daily = Math.round(
-    cfg.dailyMin + dailyRange * Math.min(1, Math.max(0, dayTargetBias * 0.45 + intradayWave * 0.55))
-  );
+  // Subtle occasional peak spike when prime evening aligns with a busy day seed
+  const spike = asiaCurve > 0.85 && seededUnit(Math.floor(nowMs / 180000)) > 0.72 ? 0.14 : 0;
+  const dailyFactor = Math.min(1, Math.max(0, asiaCurve * 0.65 + dayBias * 0.35 + spike));
+  const daily = Math.round(cfg.dailyMin + dailyRange * dailyFactor);
 
-  // Monthly count progresses realistically from monthlyMin toward monthlyMax across the month
+  // Monthly count climbs realistically from monthlyMin toward monthlyMax across the month
   const monthSeed = year * 100 + month;
   const monthProgress = Math.min(1, (day - 1 + dayFraction) / Math.max(1, daysInMonth));
-  const monthJitter = (seededUnit(monthSeed * 31 + day) - 0.5) * 0.08;
+  const monthJitter = (seededUnit(monthSeed * 31 + day) - 0.5) * 0.06;
   const monthRange = Math.max(0, cfg.monthlyMax - cfg.monthlyMin);
   const monthly = Math.round(
-    cfg.monthlyMin + monthRange * Math.min(1, Math.max(0.08, monthProgress * 0.88 + 0.08 + monthJitter))
+    cfg.monthlyMin +
+      monthRange * Math.min(1, Math.max(0.06, monthProgress * 0.9 + 0.06 + monthJitter))
   );
 
-  // Live active visitors fluctuates gently every 15 seconds
+  // Live active visitors strongly follows Asia day/night wave + gentle 15-second breathing jitter
   const liveBucket = Math.floor(nowMs / 15000);
-  const liveNoise = (seededUnit(liveBucket) * 0.6 + seededUnit(liveBucket - 1) * 0.4);
+  const liveNoise = seededUnit(liveBucket) * 0.65 + seededUnit(liveBucket - 1) * 0.35;
   const liveRange = Math.max(0, cfg.liveMax - cfg.liveMin);
-  const live = Math.round(cfg.liveMin + liveRange * liveNoise);
+  const liveWave = Math.min(
+    1,
+    Math.max(0, asiaCurve * 0.82 + liveNoise * 0.24 - 0.06 + (asiaCurve > 0.9 ? 0.06 * liveNoise : 0))
+  );
+  const live = Math.round(cfg.liveMin + liveRange * liveWave);
 
   return {
     monthly: Math.max(0, monthly),

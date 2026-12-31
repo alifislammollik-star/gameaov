@@ -17,6 +17,7 @@ import {
 import type { Game } from '../types/game';
 import {
   deleteAdminTask,
+  formatUsd,
   resolveAdminTask,
   type AdminTask,
   type AdminTaskStatus,
@@ -28,6 +29,7 @@ interface AdminTasksTabProps {
   allGames: Game[];
   isOwner: boolean;
   adminEmail: string;
+  taskReward?: number;
   onOpenGame: (game: Game) => void;
   onToast?: (msg: string, kind?: 'ok' | 'err') => void;
 }
@@ -70,6 +72,7 @@ export function AdminTasksTab({
   allGames,
   isOwner,
   adminEmail,
+  taskReward = 0,
   onOpenGame,
   onToast,
 }: AdminTasksTabProps) {
@@ -105,9 +108,13 @@ export function AdminTasksTab({
     setBusyId(task.id);
     try {
       await resolveAdminTask(task.id, status, adminEmail);
+      const earnedNote =
+        status === 'accepted' && !isOwner && taskReward > 0
+          ? ` (+${formatUsd(taskReward)} added to balance)`
+          : '';
       onToast?.(
         status === 'accepted'
-          ? `Accepted & completed: "${task.title}"`
+          ? `Completed "${task.title}"${earnedNote}`
           : `Dismissed task: "${task.title}"`,
         'ok'
       );
@@ -246,6 +253,14 @@ export function AdminTasksTab({
                                 </span>
                               </>
                             )}
+                          </>
+                        )}
+                        {!isOwner && task.status === 'pending' && taskReward > 0 && (
+                          <>
+                            <span className="text-zinc-300 dark:text-white/20">·</span>
+                            <span className="font-mono font-extrabold text-emerald-600 tabular-nums dark:text-emerald-400">
+                              +{formatUsd(taskReward)}
+                            </span>
                           </>
                         )}
                       </div>

@@ -7,6 +7,7 @@ import {
   Check,
   CheckCircle2,
   ClipboardCheck,
+  Copy,
   CreditCard,
   ExternalLink,
   Eye,
@@ -24,11 +25,13 @@ import {
   Play,
   Plus,
   RotateCcw,
+  Share2,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
   Trash2,
   TrendingUp,
+  Trophy,
   Upload,
   Users,
   Wallet,
@@ -51,13 +54,20 @@ import {
 } from '../lib/adminSecrets';
 import { buildBaselineDetails } from '../utils/gameSpecs';
 import { lockBodyScroll } from '../utils/scrollLock';
+import { AdminAccountsTab } from './AdminAccountsTab';
 import { AdminPaymentsTab } from './AdminPaymentsTab';
 import { AdminTasksTab } from './AdminTasksTab';
 import { AdminTeamTab } from './AdminTeamTab';
 import {
+  buildReferralUrl,
+  computeReferralStats,
+  type DirectoryUser,
+  type ReferralDoc,
+} from '../lib/referrals';
+import {
   computeLiveBalance,
   computeVisitorSnapshot,
-  formatBdt,
+  formatUsd,
   type AdminMember,
   type AdminTask,
   type AutomationConfig,
@@ -68,6 +78,7 @@ export type AdminTab =
   | 'upload'
   | 'tasks'
   | 'payments'
+  | 'accounts'
   | 'showcase'
   | 'verify'
   | 'reports'
@@ -120,6 +131,11 @@ interface AdminModalProps {
   visitorConfig: VisitorStatsConfig;
   onAutomationSaved: (cfg: AutomationConfig) => void;
   onVisitorConfigSaved: (cfg: VisitorStatsConfig) => void;
+  myReferralCode?: string;
+  myReferralDoc?: ReferralDoc | null;
+  allReferrals?: ReferralDoc[];
+  directoryUsers?: DirectoryUser[];
+  accountsError?: string | null;
   onSavePaymentMethods: (methods: PaymentMethod[]) => Promise<void>;
   onToast?: (msg: string, kind?: 'ok' | 'err') => void;
 }
@@ -244,6 +260,11 @@ export function AdminModal({
   visitorConfig,
   onAutomationSaved,
   onVisitorConfigSaved,
+  myReferralCode = '',
+  myReferralDoc = null,
+  allReferrals = [],
+  directoryUsers = [],
+  accountsError = null,
   onSavePaymentMethods,
   onToast,
 }: AdminModalProps) {
@@ -251,18 +272,24 @@ export function AdminModal({
     !isOwner && (initialTab === 'team' || initialTab === 'vault') ? 'upload' : initialTab;
   const [tab, setTab] = useState<AdminTab>(editingGame ? 'upload' : safeInitialTab);
   const [liveTick, setLiveTick] = useState(() => Date.now());
+  const [copiedAdminRef, setCopiedAdminRef] = useState(false);
 
   useEffect(() => {
     const id = window.setInterval(() => setLiveTick(Date.now()), 2000);
     return () => window.clearInterval(id);
   }, []);
 
+  const adminRefUrl = myReferralCode ? buildReferralUrl('/', myReferralCode) : '';
+  const adminRefSignups = myReferralDoc?.signups ?? 0;
+  const adminRefClicks = myReferralDoc?.clicks ?? 0;
+  const adminRefStats = computeReferralStats(adminRefSignups, adminRefClicks);
+
   const visitorSnapshot = computeVisitorSnapshot(visitorConfig, liveTick);
   const myLiveBalance = currentAdminMember
-    ? computeLiveBalance(currentAdminMember, liveTick)
+    ? computeLiveBalance(currentAdminMember, adminTasks, liveTick)
     : 0;
   const totalTeamBalance = adminMembers.reduce(
-    (sum, m) => sum + computeLiveBalance(m, liveTick),
+    (sum, m) => sum + computeLiveBalance(m, adminTasks, liveTick),
     0
   );
   const pendingPaymentsCount = paymentRequests.filter((r) => r.status === 'pending').length;
@@ -1336,6 +1363,18 @@ export function AdminModal({
           </button>
           <button
             type="button"
+            onClick={() => setTab('accounts')}
+            className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
+              tab === 'accounts'
+                ? 'bg-orange-500 text-white'
+                : 'text-zinc-600 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-white/[0.05] dark:hover:text-white'
+            }`}
+          >
+            <Users className="h-3.5 w-3.5" />
+            <span>Accounts ({directoryUsers.length})</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setTab('showcase')}
             className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
               tab === 'showcase'
@@ -1441,7 +1480,7 @@ export function AdminModal({
                   <Users className="h-3.5 w-3.5 shrink-0 text-orange-500" />
                   <div className="min-w-0">
                     <p className="text-[9px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-                      Today Visitors
+                      Today · Asia
                     </p>
                     <p className="font-mono text-xs font-extrabold text-zinc-900 tabular-nums dark:text-white">
                       {visitorSnapshot.daily.toLocaleString('en-US')}
@@ -1472,13 +1511,15 @@ export function AdminModal({
                   <p className="text-[9px] font-bold uppercase tracking-wider text-emerald-700/80 dark:text-emerald-300/90">
                     My Balance
                   </p>
-                  <div className="flex items-baseline gap-1.5">
+                  <div className="flex flex-wrap items-baseline gap-1.5">
                     <span className="font-mono text-xs font-extrabold text-emerald-700 tabular-nums dark:text-emerald-300">
-                      {formatBdt(myLiveBalance)}
+                      {formatUsd(myLiveBalance)}
                     </span>
-                    {currentAdminMember.enabled && currentAdminMember.balanceRatePerHour > 0 && (
+                    {currentAdminMember.enabled && (currentAdminMember.taskReward > 0 || currentAdminMember.balanceRatePerHour > 0) && (
                       <span className="text-[9px] font-semibold text-emerald-600/90 tabular-nums dark:text-emerald-400">
-                        +৳{currentAdminMember.balanceRatePerHour}/hr
+                        {currentAdminMember.taskReward > 0 ? `+${formatUsd(currentAdminMember.taskReward)}/task` : ''}
+                        {currentAdminMember.taskReward > 0 && currentAdminMember.balanceRatePerHour > 0 ? ' · ' : ''}
+                        {currentAdminMember.balanceRatePerHour > 0 ? `+${formatUsd(currentAdminMember.balanceRatePerHour)}/hr` : ''}
                       </span>
                     )}
                   </div>
@@ -1496,11 +1537,56 @@ export function AdminModal({
                     Team Balance
                   </p>
                   <p className="font-mono text-xs font-extrabold text-emerald-700 tabular-nums dark:text-emerald-300">
-                    {formatBdt(totalTeamBalance)}
+                    {formatUsd(totalTeamBalance)}
                   </p>
                 </div>
               </button>
             ) : null}
+          </div>
+        )}
+
+        {/* Admin Full-Site Referral Link Bar */}
+        {adminRefUrl && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200/80 bg-sky-500/[0.05] px-4 py-2 dark:border-white/[0.07] dark:bg-sky-500/[0.07] sm:px-6">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <Share2 className="h-3.5 w-3.5 shrink-0 text-sky-500" />
+              <span className="hidden shrink-0 text-[10px] font-bold uppercase tracking-wider text-sky-700 dark:text-sky-300 sm:inline">
+                My Ref Link:
+              </span>
+              <input
+                type="text"
+                readOnly
+                value={adminRefUrl}
+                onFocus={(e) => e.currentTarget.select()}
+                className="h-7 min-w-0 flex-1 rounded-md border border-sky-500/25 bg-white px-2 font-mono text-[10px] text-zinc-800 dark:bg-[#0E0E14] dark:text-zinc-200"
+              />
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(adminRefUrl);
+                    setCopiedAdminRef(true);
+                    onToast?.('Your website referral link copied!', 'ok');
+                    window.setTimeout(() => setCopiedAdminRef(false), 1800);
+                  } catch {
+                    onToast?.('Could not copy link.', 'err');
+                  }
+                }}
+                className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md bg-sky-600 px-2.5 text-[10px] font-bold text-white hover:bg-sky-500"
+              >
+                {copiedAdminRef ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                <span>{copiedAdminRef ? 'Copied' : 'Copy'}</span>
+              </button>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5 text-[10px] font-bold tabular-nums">
+              <span className="rounded bg-white px-2 py-0.5 font-mono text-zinc-700 ring-1 ring-zinc-200 dark:bg-[#111118] dark:text-zinc-200 dark:ring-white/10">
+                {adminRefSignups} ref · {adminRefClicks} clicks
+              </span>
+              <span className="inline-flex items-center gap-1 rounded bg-amber-500/20 px-2 py-0.5 font-mono text-amber-700 dark:text-amber-300">
+                <Trophy className="h-2.5 w-2.5" />
+                Lv {adminRefStats.level} ({adminRefStats.points} pts)
+              </span>
+            </div>
           </div>
         )}
 
@@ -2026,6 +2112,7 @@ export function AdminModal({
               allGames={allGames}
               isOwner={isOwner}
               adminEmail={adminEmail}
+              taskReward={currentAdminMember?.enabled ? currentAdminMember.taskReward : 0}
               onOpenGame={onOpenReportGame}
               onToast={onToast}
             />
@@ -2039,6 +2126,15 @@ export function AdminModal({
               imgbbApiKey={vaultKeys.imgbbApiKey}
               onSaveMethods={onSavePaymentMethods}
               onToast={onToast}
+            />
+          )}
+
+          {tab === 'accounts' && (
+            <AdminAccountsTab
+              users={directoryUsers}
+              referrals={allReferrals}
+              adminMembers={adminMembers}
+              errorMsg={accountsError}
             />
           )}
 
@@ -2453,6 +2549,7 @@ export function AdminModal({
             <AdminTeamTab
               ownerEmail={adminEmail}
               members={adminMembers}
+              tasks={adminTasks}
               automationConfig={automationConfig}
               visitorConfig={visitorConfig}
               allGames={allGames}

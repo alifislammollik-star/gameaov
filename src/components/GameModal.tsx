@@ -16,6 +16,7 @@ import {
   Monitor,
   Pencil,
   Server,
+  Share2,
   Trash2,
   X,
   Zap,
@@ -38,6 +39,7 @@ import {
   type PaymentRequest,
 } from '../lib/payments';
 import type { TranslationStrings } from '../utils/i18n';
+import { buildReferralUrl } from '../lib/referrals';
 import { lockBodyScroll } from '../utils/scrollLock';
 import { GameCommunityPanel } from './GameCommunityPanel';
 import { PremiumCheckoutPanel } from './PremiumCheckoutPanel';
@@ -51,6 +53,7 @@ interface GameModalProps {
   paymentMethods?: PaymentMethod[];
   user: User | null;
   userProfile: UserProfile | null;
+  referralCode?: string;
   t: TranslationStrings;
   cachedDetails?: GameDetails | null;
   initialDownloads?: number;
@@ -126,6 +129,7 @@ export function GameModal({
   paymentMethods = [],
   user,
   userProfile,
+  referralCode = '',
   t,
   cachedDetails,
   initialDownloads = 0,
@@ -144,6 +148,7 @@ export function GameModal({
   const [imgFailed, setImgFailed] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
   const [copiedTitle, setCopiedTitle] = useState(false);
+  const [copiedShare, setCopiedShare] = useState(false);
   const [details, setDetails] = useState<GameDetails>(
     () => cachedDetails ?? buildBaselineDetails(game)
   );
@@ -250,6 +255,9 @@ export function GameModal({
       if (marker === 'title') {
         setCopiedTitle(true);
         setTimeout(() => setCopiedTitle(false), 1800);
+      } else if (marker === 'share') {
+        setCopiedShare(true);
+        setTimeout(() => setCopiedShare(false), 1800);
       } else {
         setCopiedUrl(marker);
         setTimeout(() => setCopiedUrl(null), 1800);
@@ -451,6 +459,23 @@ export function GameModal({
                   className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-xl border border-zinc-300/90 bg-white/80 text-zinc-700 transition-all hover:border-orange-500 hover:text-orange-500 active:scale-[0.96] dark:border-white/12 dark:bg-white/[0.06] dark:text-zinc-200 dark:hover:border-orange-400/70 dark:hover:text-orange-400"
                 >
                   {copiedTitle ? <Check className="h-4 w-4 text-emerald-500" /> : <Copy className="h-4 w-4" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const slug = game.title
+                      .toLowerCase()
+                      .replace(/[^a-z0-9]+/g, '-')
+                      .replace(/^-+|-+$/g, '')
+                      .slice(0, 72);
+                    const path = slug ? `/game/${game.id}-${slug}` : `/game/${game.id}`;
+                    copyText(buildReferralUrl(path, referralCode), 'share');
+                  }}
+                  title={referralCode ? 'Copy your referral link for this game' : 'Copy share link'}
+                  aria-label="Copy referral share link"
+                  className="flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-xl border border-zinc-300/90 bg-white/80 text-zinc-700 transition-all hover:border-sky-500 hover:text-sky-500 active:scale-[0.96] dark:border-white/12 dark:bg-white/[0.06] dark:text-zinc-200 dark:hover:border-sky-400/70 dark:hover:text-sky-400"
+                >
+                  {copiedShare ? <Check className="h-4 w-4 text-emerald-500" /> : <Share2 className="h-4 w-4" />}
                 </button>
               </div>
             </div>

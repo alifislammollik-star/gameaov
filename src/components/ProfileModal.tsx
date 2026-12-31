@@ -2,13 +2,16 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Camera,
   Check,
+  Copy,
   Eye,
   EyeOff,
   Loader2,
   Lock,
   Mail,
   RotateCcw,
+  Share2,
   Shield,
+  Trophy,
   User as UserIcon,
   X,
 } from 'lucide-react';
@@ -26,11 +29,18 @@ import {
   saveUserProfile,
   type UserProfile,
 } from '../lib/community';
+import {
+  buildReferralUrl,
+  computeReferralStats,
+  makeReferralCode,
+  type ReferralDoc,
+} from '../lib/referrals';
 import { lockBodyScroll } from '../utils/scrollLock';
 
 interface ProfileModalProps {
   user: User;
   userProfile: UserProfile | null;
+  referralDoc?: ReferralDoc | null;
   onProfileUpdated: (profile: UserProfile) => void;
   onClose: () => void;
   onToast: (msg: string, kind?: 'ok' | 'err') => void;
@@ -68,12 +78,19 @@ async function compressImageFileToDataUrl(file: File): Promise<string> {
 export function ProfileModal({
   user,
   userProfile,
+  referralDoc = null,
   onProfileUpdated,
   onClose,
   onToast,
 }: ProfileModalProps) {
   const googleLinked = isGoogleUser(user);
   const passwordEnabled = hasPasswordProvider(user);
+  const refCode = referralDoc?.code || makeReferralCode(user.uid);
+  const refUrl = buildReferralUrl('/', refCode);
+  const refSignups = referralDoc?.signups ?? 0;
+  const refClicks = referralDoc?.clicks ?? 0;
+  const refStats = computeReferralStats(refSignups, refClicks);
+  const [copiedRef, setCopiedRef] = useState(false);
 
   const [displayName, setDisplayName] = useState(() => resolveEffectiveName(user, userProfile));
   const [customPhoto, setCustomPhoto] = useState(() => userProfile?.customPhoto || '');
@@ -392,6 +409,98 @@ export function ProfileModal({
               </p>
             </div>
           </form>
+
+          {/* Personal Referral Link, Points & Level */}
+          <div className="space-y-3 rounded-2xl border border-sky-500/25 bg-sky-500/[0.06] p-4 dark:bg-sky-500/[0.08]">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-sky-500/20 text-sky-600 dark:text-sky-400">
+                  <Share2 className="h-3.5 w-3.5" />
+                </span>
+                <div>
+                  <h3 className="text-xs font-extrabold text-zinc-900 dark:text-white">
+                    My Referral Link &amp; Level
+                  </h3>
+                  <p className="text-[10px] text-zinc-600 dark:text-zinc-400">
+                    Share to earn points (+1 per click, +10 per signup)
+                  </p>
+                </div>
+              </div>
+              <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-2.5 py-1 text-[11px] font-extrabold text-amber-700 dark:text-amber-300">
+                <Trophy className="h-3 w-3" />
+                Level {refStats.level}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 text-center">
+              <div className="rounded-lg bg-white/80 px-2 py-1.5 dark:bg-[#101018]">
+                <p className="text-[9px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                  Referrals
+                </p>
+                <p className="font-mono text-sm font-extrabold text-zinc-900 tabular-nums dark:text-white">
+                  {refSignups}
+                </p>
+              </div>
+              <div className="rounded-lg bg-white/80 px-2 py-1.5 dark:bg-[#101018]">
+                <p className="text-[9px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                  Clicks
+                </p>
+                <p className="font-mono text-sm font-extrabold text-zinc-900 tabular-nums dark:text-white">
+                  {refClicks}
+                </p>
+              </div>
+              <div className="rounded-lg bg-white/80 px-2 py-1.5 dark:bg-[#101018]">
+                <p className="text-[9px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                  Points
+                </p>
+                <p className="font-mono text-sm font-extrabold text-sky-600 tabular-nums dark:text-sky-400">
+                  {refStats.points}
+                </p>
+              </div>
+            </div>
+
+            <div>
+              <div className="mb-1 flex items-center justify-between text-[10px] font-semibold text-zinc-600 dark:text-zinc-400">
+                <span>Level {refStats.level} progress</span>
+                <span className="tabular-nums">
+                  {refStats.points} / {refStats.nextLevelAt} pts
+                </span>
+              </div>
+              <div className="h-1.5 overflow-hidden rounded-full bg-zinc-200 dark:bg-white/10">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-sky-500 to-amber-400 transition-all duration-500"
+                  style={{ width: `${Math.max(4, refStats.progressPct)}%` }}
+                />
+              </div>
+            </div>
+
+            <div className="flex gap-2">
+              <input
+                type="text"
+                readOnly
+                value={refUrl}
+                onFocus={(e) => e.currentTarget.select()}
+                className="h-9 min-w-0 flex-1 rounded-lg border border-sky-500/25 bg-white px-2.5 font-mono text-[11px] text-zinc-800 dark:bg-[#0D0D14] dark:text-zinc-200"
+              />
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(refUrl);
+                    setCopiedRef(true);
+                    onToast('Referral link copied!', 'ok');
+                    window.setTimeout(() => setCopiedRef(false), 1800);
+                  } catch {
+                    onToast('Could not copy link.', 'err');
+                  }
+                }}
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg bg-sky-600 px-3 text-xs font-bold text-white transition-colors hover:bg-sky-500"
+              >
+                {copiedRef ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                <span>{copiedRef ? 'Copied' : 'Copy'}</span>
+              </button>
+            </div>
+          </div>
 
           {/* Change Password Section (Email/Password Accounts Only) */}
           {passwordEnabled && (
