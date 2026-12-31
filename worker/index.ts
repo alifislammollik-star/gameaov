@@ -914,6 +914,7 @@ async function handleSitemap(
   const origin = resolveCanonicalOrigin(url);
   const cache = getEdgeCache();
   const cacheKey = new Request(`${origin}/__seo_cache__/sitemap.xml`, { method: 'GET' });
+  const lastGoodKey = new Request(`${origin}/__seo_cache__/sitemap-last-good.xml`, { method: 'GET' });
 
   if (cache) {
     const cached = await cache.match(cacheKey);
@@ -921,6 +922,7 @@ async function handleSitemap(
       const headers = new Headers(cached.headers);
       headers.set('Content-Type', 'application/xml; charset=utf-8');
       headers.set('X-Content-Type-Options', 'nosniff');
+      headers.set('X-Sitemap-Source', 'edge-cache');
       return new Response(request.method === 'HEAD' ? null : await cached.text(), {
         status: 200,
         headers,
@@ -937,27 +939,55 @@ async function handleSitemap(
         'Content-Type': 'application/xml; charset=utf-8',
         'Cache-Control': 'public, max-age=1800, s-maxage=21600, stale-while-revalidate=86400',
         'X-Content-Type-Options': 'nosniff',
+        'X-Sitemap-Source': 'firestore',
       },
     });
     if (cache) {
-      const putPromise = cache.put(cacheKey, resp.clone());
-      ctx?.waitUntil?.(putPromise);
+      const lastGoodResp = new Response(xml, {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/xml; charset=utf-8',
+          'Cache-Control': 'public, max-age=604800, s-maxage=604800',
+          'X-Content-Type-Options': 'nosniff',
+        },
+      });
+      const putFresh = cache.put(cacheKey, resp.clone());
+      const putGood = cache.put(lastGoodKey, lastGoodResp);
+      ctx?.waitUntil?.(Promise.all([putFresh, putGood]));
     }
     if (request.method === 'HEAD') {
       return new Response(null, { status: 200, headers: resp.headers });
     }
     return resp;
   } catch {
-    // Always return valid XML (never HTML fallback) even when Firestore hits quota/network limits
+    // Serve last-known-good full sitemap if available, else valid core XML with HTTP 200
+    // and short 5-min TTL so Google Search Console never errors with 503 and automatically
+    // picks up all games once Firestore quota resets.
+    if (cache) {
+      const stale = await cache.match(lastGoodKey);
+      if (stale) {
+        const headers = new Headers({
+          'Content-Type': 'application/xml; charset=utf-8',
+          'Cache-Control': 'public, max-age=300, s-maxage=300',
+          'X-Content-Type-Options': 'nosniff',
+          'X-Sitemap-Source': 'stale-cache',
+        });
+        return new Response(request.method === 'HEAD' ? null : await stale.text(), {
+          status: 200,
+          headers,
+        });
+      }
+    }
+
     const fallbackXml = buildSitemapXml(coreSitemapEntries(origin));
     const headers = new Headers({
       'Content-Type': 'application/xml; charset=utf-8',
-      'Cache-Control': 'no-store',
-      'Retry-After': '3600',
+      'Cache-Control': 'public, max-age=300, s-maxage=300',
       'X-Content-Type-Options': 'nosniff',
+      'X-Sitemap-Source': 'core-fallback',
     });
     return new Response(request.method === 'HEAD' ? null : fallbackXml, {
-      status: 503,
+      status: 200,
       headers,
     });
   }

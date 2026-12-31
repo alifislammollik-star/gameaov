@@ -594,20 +594,26 @@ export default function App() {
     }
   }, []);
 
-  // Show cached entries immediately if available, and ALWAYS sync live catalog + stats from Firestore
+  // Show cached entries immediately if available; skip redundant full-collection reads when cache is fresh
   useEffect(() => {
     let active = true;
     let hasCachedPlaceholder = false;
+    let cacheIsFresh = false;
+    const CATALOG_CACHE_TTL_MS = 30 * 60 * 1000;
 
     if (retryTick === 0) {
       try {
         const raw = localStorage.getItem(CATALOG_CACHE_KEY);
         if (raw) {
           const parsed = JSON.parse(raw) as {
+            savedAt?: number;
             entries?: { game: Game; serial: number }[];
           };
           if (Array.isArray(parsed.entries) && parsed.entries.length > 0) {
             hasCachedPlaceholder = true;
+            cacheIsFresh =
+              typeof parsed.savedAt === 'number' &&
+              Date.now() - parsed.savedAt < CATALOG_CACHE_TTL_MS;
             setGamesEntries(parsed.entries);
             setGamesLoading(false);
             setGamesLoadError(null);
@@ -616,6 +622,10 @@ export default function App() {
       } catch {
         // Ignore corrupt cache and fetch live
       }
+    }
+
+    if (cacheIsFresh) {
+      return;
     }
 
     const loadCatalog = async () => {

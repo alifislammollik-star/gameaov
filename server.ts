@@ -999,6 +999,7 @@ app.get('/sitemap.xml', async (req, res) => {
 
   if (cachedSitemap && cachedSitemap.origin === origin && cachedSitemap.expiresAt > Date.now()) {
     res.setHeader('Cache-Control', 'public, max-age=1800, s-maxage=21600');
+    res.setHeader('X-Sitemap-Source', 'memory-cache');
     return res.status(200).send(cachedSitemap.xml);
   }
 
@@ -1007,12 +1008,18 @@ app.get('/sitemap.xml', async (req, res) => {
     const xml = renderSitemapXml(rows);
     cachedSitemap = { origin, xml, expiresAt: Date.now() + 60 * 60 * 1000 };
     res.setHeader('Cache-Control', 'public, max-age=1800, s-maxage=21600');
+    res.setHeader('X-Sitemap-Source', 'firestore');
     return res.status(200).send(xml);
   } catch {
+    if (cachedSitemap && cachedSitemap.origin === origin) {
+      res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=300');
+      res.setHeader('X-Sitemap-Source', 'stale-cache');
+      return res.status(200).send(cachedSitemap.xml);
+    }
     const fallbackXml = renderSitemapXml(coreSitemapRows(origin));
-    res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('Retry-After', '3600');
-    return res.status(503).send(fallbackXml);
+    res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=300');
+    res.setHeader('X-Sitemap-Source', 'core-fallback');
+    return res.status(200).send(fallbackXml);
   }
 });
 
