@@ -81,7 +81,7 @@ export type SortOption =
 
 export type SizeFilter = 'all' | 'under-2' | '2-15' | '15-50' | '50-plus';
 
-export type ActiveTab = 'games' | 'top' | 'collections' | 'saved' | 'request';
+export type ActiveTab = 'games' | 'top' | 'online' | 'collections' | 'saved' | 'request';
 
 export interface CollectionGroup {
   id: string;

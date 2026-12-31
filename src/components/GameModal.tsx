@@ -11,6 +11,7 @@ import {
   ExternalLink,
   Gamepad2,
   HardDrive,
+  Layers,
   Link2,
   Loader2,
   Monitor,
@@ -22,8 +23,9 @@ import {
   Zap,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
-import type { DownloadMirror, Game, GameDetails, SystemSpecs } from '../types/game';
+import type { CollectionGroup, DownloadMirror, Game, GameDetails, SystemSpecs } from '../types/game';
 import { getFallbackGradient, getRelatedGames, getSizeBadgeClass } from '../utils/catalog';
+import { findSeriesForGame } from '../utils/series';
 import { buildBaselineDetails } from '../utils/gameSpecs';
 import {
   recordGameDownload,
@@ -68,6 +70,8 @@ interface GameModalProps {
   onSelectGame: (game: Game) => void;
   onToggleSave: (gameId: number) => void;
   onNavigateAdjacent: (direction: -1 | 1) => void;
+  collections?: CollectionGroup[];
+  onOpenCollection?: (collection: CollectionGroup) => void;
 }
 
 function getMirrorHost(rawUrl: string): string {
@@ -144,6 +148,8 @@ export function GameModal({
   onSelectGame,
   onToggleSave,
   onNavigateAdjacent,
+  collections = [],
+  onOpenCollection,
 }: GameModalProps) {
   const [imgFailed, setImgFailed] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
@@ -180,7 +186,9 @@ export function GameModal({
     }, 230);
   };
 
-  const related = getRelatedGames(game, allGames, 6);
+  const seriesMatch = findSeriesForGame(game, collections);
+  const seriesGames = seriesMatch?.collection.games ?? [];
+  const related = seriesMatch ? [] : getRelatedGames(game, allGames, 6);
 
   useEffect(() => {
     setImgFailed(false);
@@ -819,8 +827,59 @@ export function GameModal({
             </div>
           </div>
 
-          {/* Related Games Row */}
-          {related.length > 0 && (
+          {/* Complete Same-Series Installments Row (Serial Order #1, #2, #3...) */}
+          {seriesMatch && seriesGames.length >= 2 && (
+            <div className="border-t border-zinc-200/90 bg-zinc-50/70 px-4 py-5 dark:border-white/[0.08] dark:bg-white/[0.02] sm:px-7">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-orange-500/15 text-orange-500">
+                    <Layers className="h-4 w-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <h3 className="font-display truncate text-base font-extrabold text-zinc-900 dark:text-white">
+                      {seriesMatch.collection.name} Series
+                    </h3>
+                    <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400 tabular-nums">
+                      Part #{seriesMatch.index + 1} of {seriesGames.length} · Ordered by series
+                      {seriesMatch.collection.totalSizeGB > 0
+                        ? ` · ${seriesMatch.collection.totalSizeGB} GB total`
+                        : ''}
+                    </p>
+                  </div>
+                </div>
+                {onOpenCollection && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenCollection(seriesMatch.collection)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-orange-500/40 bg-orange-500/10 px-3 py-1.5 text-xs font-bold text-orange-600 transition-colors hover:bg-orange-500 hover:text-white dark:text-orange-300"
+                  >
+                    <span>View All ({seriesGames.length})</span>
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-5 lg:grid-cols-6">
+                {seriesGames.map((rel, idx) => {
+                  const isCurrent = rel.id === game.id;
+                  return (
+                    <RelatedThumb
+                      key={rel.id}
+                      game={rel}
+                      serial={`#${idx + 1}`}
+                      isCurrent={isCurrent}
+                      onClick={() => {
+                        if (!isCurrent) onSelectGame(rel);
+                      }}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Related Games Row (Standalone games without a detected series) */}
+          {!seriesMatch && related.length > 0 && (
             <div className="border-t border-zinc-200 px-4 py-5 dark:border-white/[0.08] sm:px-6">
               <h3 className="font-display text-base font-bold text-zinc-900 dark:text-white">
                 More Like This
@@ -895,13 +954,28 @@ function SpecsCard({
   );
 }
 
-function RelatedThumb({ game, onClick }: { game: Game; onClick: () => void }) {
+function RelatedThumb({
+  game,
+  onClick,
+  serial,
+  isCurrent = false,
+}: {
+  game: Game;
+  onClick: () => void;
+  serial?: string;
+  isCurrent?: boolean;
+}) {
   const [failed, setFailed] = useState(false);
   return (
     <button
       type="button"
       onClick={onClick}
-      className="group relative aspect-[3/4] overflow-hidden rounded-lg border border-zinc-200 bg-zinc-900 text-left transition-all hover:border-orange-500 dark:border-white/[0.08]"
+      disabled={isCurrent}
+      className={`group relative aspect-[3/4] overflow-hidden rounded-xl border text-left transition-all ${
+        isCurrent
+          ? 'cursor-default border-orange-500 bg-zinc-900 ring-2 ring-orange-500/60 shadow-[0_10px_24px_-8px_rgba(var(--gv-accent-rgb),0.7)]'
+          : 'border-zinc-200 bg-zinc-900 hover:-translate-y-0.5 hover:border-orange-500 dark:border-white/[0.08]'
+      }`}
     >
       {!failed && game.imageUrl ? (
         <img
@@ -910,7 +984,9 @@ function RelatedThumb({ game, onClick }: { game: Game; onClick: () => void }) {
           loading="lazy"
           referrerPolicy="no-referrer"
           onError={() => setFailed(true)}
-          className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+          className={`h-full w-full object-cover transition-transform duration-200 ${
+            isCurrent ? 'scale-[1.03]' : 'group-hover:scale-105'
+          }`}
         />
       ) : (
         <div
@@ -919,8 +995,33 @@ function RelatedThumb({ game, onClick }: { game: Game; onClick: () => void }) {
           <span className="line-clamp-3 text-[10px] font-bold text-zinc-200">{game.title}</span>
         </div>
       )}
-      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/50 to-transparent p-2 pt-8">
-        <p className="line-clamp-2 text-[10px] font-semibold leading-tight text-white">
+
+      {serial && (
+        <div className="absolute top-1.5 left-1.5 flex items-center gap-1">
+          <span
+            className={`rounded px-1.5 py-0.5 text-[9px] font-extrabold leading-none tabular-nums shadow ${
+              isCurrent
+                ? 'bg-orange-500 text-white'
+                : 'border border-white/20 bg-black/75 text-white backdrop-blur-sm'
+            }`}
+          >
+            {serial}
+          </span>
+          {isCurrent && (
+            <span className="rounded bg-white/90 px-1.5 py-0.5 text-[8px] font-extrabold uppercase leading-none text-zinc-950 shadow">
+              Now
+            </span>
+          )}
+        </div>
+      )}
+
+      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/95 via-black/65 to-transparent p-2 pt-8">
+        {game.size && (
+          <p className="text-[9px] font-semibold leading-none text-orange-300 tabular-nums mb-0.5">
+            {game.size}
+          </p>
+        )}
+        <p className="line-clamp-2 text-[10px] font-bold leading-tight text-white">
           {game.title}
         </p>
       </div>

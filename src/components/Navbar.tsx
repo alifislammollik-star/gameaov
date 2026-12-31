@@ -7,6 +7,7 @@ import {
   Flame,
   Gamepad2,
   Globe,
+  Joystick,
   Layers,
   LogIn,
   LogOut,
@@ -56,6 +57,7 @@ interface NavbarProps {
 const NAV_ITEMS: { id: ActiveTab; label: string; mobileLabel: string; icon: typeof Gamepad2 }[] = [
   { id: 'games', label: 'Games', mobileLabel: 'Games', icon: Gamepad2 },
   { id: 'top', label: 'Top Picks', mobileLabel: 'Top', icon: Flame },
+  { id: 'online', label: 'Online Games', mobileLabel: 'Play', icon: Joystick },
   { id: 'collections', label: 'Collections', mobileLabel: 'Series', icon: Layers },
   { id: 'saved', label: 'Saved', mobileLabel: 'Saved', icon: Bookmark },
   { id: 'request', label: 'Request', mobileLabel: 'Request', icon: PlusCircle },
@@ -106,6 +108,7 @@ export function Navbar({
   const navLabel = (id: ActiveTab, fallback: string) => {
     if (id === 'games') return t.navGames;
     if (id === 'top') return t.navTop;
+    if (id === 'online') return t.navOnline;
     if (id === 'collections') return t.navCollections;
     if (id === 'saved') return t.navSaved;
     if (id === 'request') return t.navRequest;
@@ -704,7 +707,7 @@ export function Navbar({
         className="fixed inset-x-0 bottom-0 z-40 border-t border-zinc-200/90 bg-white/92 backdrop-blur-xl dark:border-white/[0.08] dark:bg-[#0B0B10]/94 md:hidden"
         aria-label="Mobile navigation"
       >
-        <div className="grid h-14 grid-cols-5">
+        <div className="grid h-14 grid-cols-6">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
@@ -733,7 +736,9 @@ export function Navbar({
                     </span>
                   )}
                 </span>
-                <span className="whitespace-nowrap">{navLabel(item.id, item.mobileLabel)}</span>
+                <span className="whitespace-nowrap truncate max-w-full px-0.5">
+                  {lang === 'en' ? item.mobileLabel : navLabel(item.id, item.mobileLabel)}
+                </span>
               </button>
             );
           })}

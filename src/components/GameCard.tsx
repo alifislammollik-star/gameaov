@@ -14,6 +14,7 @@ interface GameCardProps {
   onToggleSave: (gameId: number) => void;
   highlightSize?: boolean;
   isRevealed?: boolean;
+  serialBadge?: string;
 }
 
 export function GameCard({
@@ -24,6 +25,7 @@ export function GameCard({
   onSelect,
   onToggleSave,
   isRevealed = true,
+  serialBadge,
 }: GameCardProps) {
   const [imgFailed, setImgFailed] = useState(false);
 
@@ -86,8 +88,13 @@ export function GameCard({
           </div>
         )}
 
-        {/* Top-left file size & optional premium lock/price badge */}
+        {/* Top-left optional series order badge, file size & premium lock/price badge */}
         <div className="absolute top-2.5 left-2.5 flex flex-col items-start gap-1.5">
+          {serialBadge && (
+            <div className="flex items-center rounded-md border border-orange-300/60 bg-orange-500/95 px-2 py-0.5 text-[10px] font-extrabold leading-none tracking-wide text-white shadow-md backdrop-blur-sm tabular-nums">
+              {serialBadge}
+            </div>
+          )}
           {game.isPremium && (
             <div
               className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-extrabold leading-none tabular-nums shadow-md backdrop-blur-sm ${

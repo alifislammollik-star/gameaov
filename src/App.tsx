@@ -18,6 +18,7 @@ import {
   ArrowUp,
   ChevronDown,
   Gamepad2,
+  Layers,
   Loader2,
   RotateCcw,
   Search,
@@ -137,16 +138,19 @@ import {
   smartSearchGames,
   sortGames,
 } from './utils/catalog';
+import { buildCatalogDisplayItems, type CatalogDisplayItem } from './utils/series';
 import { AnimatedBackground } from './components/AnimatedBackground';
 import { Navbar } from './components/Navbar';
 import { FeaturedHero } from './components/FeaturedHero';
 import { GameCard } from './components/GameCard';
+import { SeriesCard } from './components/SeriesCard';
 import { GameModal } from './components/GameModal';
 import { AdminModal, type AdminTab } from './components/AdminModal';
 import { AuthModal } from './components/AuthModal';
 import { ProfileModal } from './components/ProfileModal';
 import { ThemeModal } from './components/ThemeModal';
 import { CollectionsView } from './components/CollectionsView';
+import { OnlineGamesView } from './components/OnlineGamesView';
 import { RequestView } from './components/RequestView';
 import { SearchModal } from './components/SearchModal';
 import { IntroSplash } from './components/IntroSplash';
@@ -294,6 +298,7 @@ function buildBasePath(tab: ActiveTab, col: CollectionGroup | null): string {
     return `/collections/${colSlug}`;
   }
   if (tab === 'top') return '/top';
+  if (tab === 'online') return '/online';
   if (tab === 'collections') return '/collections';
   if (tab === 'saved') return '/saved';
   if (tab === 'request') return '/request';
@@ -324,6 +329,7 @@ function parseRoute(pathname: string, search: string): ParsedRoute {
   }
 
   if (clean === '/top') return { type: 'tab', tab: 'top' };
+  if (clean === '/online') return { type: 'tab', tab: 'online' };
   if (clean === '/collections') return { type: 'tab', tab: 'collections' };
   if (clean === '/saved') return { type: 'tab', tab: 'saved' };
   if (clean === '/request') return { type: 'tab', tab: 'request' };
@@ -358,6 +364,7 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [sortOption, setSortOption] = useState<SortOption>('latest');
   const [sizeFilter, setSizeFilter] = useState<SizeFilter>('all');
+  const [groupSeries, setGroupSeries] = useState<boolean>(true);
   const [visibleCount, setVisibleCount] = useState<number>(INITIAL_VISIBLE);
   const [showBackToTop, setShowBackToTop] = useState<boolean>(false);
   const [selectedCollection, setSelectedCollection] = useState<CollectionGroup | null>(null);
@@ -1082,6 +1089,10 @@ export default function App() {
       title = 'Top Picks — Game AOV';
       desc = 'Most downloaded and highest-rated PC games on Game AOV.';
       canonical = `${origin}/top`;
+    } else if (activeTab === 'online') {
+      title = 'Online Games — Game AOV';
+      desc = 'Play free instant HTML5 browser games on Game AOV with no download required — Space Blaster, Neon Snake, Sky Hopper, 2048, Memory Blitz, and Tic-Tac-Toe.';
+      canonical = `${origin}/online`;
     } else if (activeTab === 'collections') {
       title = 'Collections — Game AOV';
       desc = 'Explore PC game franchises and series grouped cleanly on Game AOV.';
@@ -1216,7 +1227,10 @@ export default function App() {
 
   const savedSet = useMemo(() => new Set(savedIds), [savedIds]);
   const topGames = useMemo(() => getTopGames(allGames, rankingStatsMap), [allGames, rankingStatsMap]);
-  const collections = useMemo(() => buildCollections(allGames), [allGames]);
+  const collections = useMemo(
+    () => buildCollections(allGames, detailsCache),
+    [allGames, detailsCache]
+  );
 
   // Keep single-doc sitemap manifest synced automatically whenever an admin updates the catalogue
   useEffect(() => {
@@ -1264,18 +1278,19 @@ export default function App() {
     return uniqueByPrefix.length > 0 ? uniqueByPrefix : allGames.slice(0, 15);
   }, [topGames, allGames]);
 
-  const prevFilterRef = useRef({ searchQuery, sortOption, sizeFilter });
+  const prevFilterRef = useRef({ searchQuery, sortOption, sizeFilter, groupSeries });
   useEffect(() => {
     const prev = prevFilterRef.current;
     if (
       prev.searchQuery !== searchQuery ||
       prev.sortOption !== sortOption ||
-      prev.sizeFilter !== sizeFilter
+      prev.sizeFilter !== sizeFilter ||
+      prev.groupSeries !== groupSeries
     ) {
-      prevFilterRef.current = { searchQuery, sortOption, sizeFilter };
+      prevFilterRef.current = { searchQuery, sortOption, sizeFilter, groupSeries };
       setVisibleCount(INITIAL_VISIBLE);
     }
-  }, [searchQuery, sortOption, sizeFilter]);
+  }, [searchQuery, sortOption, sizeFilter, groupSeries]);
 
   const filteredGames = useMemo(() => {
     let base: Game[];
@@ -1305,22 +1320,42 @@ export default function App() {
     return sortGames(sizeFiltered, sortOption);
   }, [activeTab, allGames, topGames, savedSet, selectedCollection, sizeFilter, searchQuery, sortOption]);
 
-  const visibleGames = useMemo(
-    () => filteredGames.slice(0, visibleCount),
-    [filteredGames, visibleCount]
+  const shouldGroupInGrid =
+    activeTab === 'games' &&
+    !selectedCollection &&
+    groupSeries &&
+    !searchQuery.trim() &&
+    sizeFilter === 'all' &&
+    sortOption === 'latest';
+
+  const displayItems = useMemo<CatalogDisplayItem[]>(() => {
+    if (shouldGroupInGrid) {
+      return buildCatalogDisplayItems(filteredGames, collections);
+    }
+    return filteredGames.map((g) => ({
+      type: 'game',
+      key: `game:${g.id}`,
+      game: g,
+      imageUrl: g.imageUrl || '',
+    }));
+  }, [shouldGroupInGrid, filteredGames, collections]);
+
+  const visibleItems = useMemo(
+    () => displayItems.slice(0, visibleCount),
+    [displayItems, visibleCount]
   );
-  const hasMore = visibleGames.length < filteredGames.length;
+  const hasMore = visibleItems.length < displayItems.length;
 
   // Strict sequential image-first card reveal queue (card i waits for image i AND cards 0..i-1)
-  const [readyIds, setReadyIds] = useState<Set<number>>(() => new Set());
+  const [readyKeys, setReadyKeys] = useState<Set<string>>(() => new Set());
   const [revealedCount, setRevealedCount] = useState(0);
-  const startedPreloadRef = useRef<Set<number>>(new Set());
-  const filterKey = `${activeTab}|${searchQuery}|${sortOption}|${sizeFilter}|${selectedCollection?.id ?? ''}`;
+  const startedPreloadRef = useRef<Set<string>>(new Set());
+  const filterKey = `${activeTab}|${searchQuery}|${sortOption}|${sizeFilter}|${selectedCollection?.id ?? ''}|${shouldGroupInGrid ? 'grp' : 'flat'}`;
 
   useEffect(() => {
     if (preserveRevealRef.current) {
       preserveRevealRef.current = false;
-      setRevealedCount(visibleGames.length);
+      setRevealedCount(visibleItems.length);
       return;
     }
     setRevealedCount(0);
@@ -1336,22 +1371,22 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const markReady = (id: number) => {
+    const markReady = (key: string) => {
       if (!mountedRef.current) return;
-      setReadyIds((prev) => {
-        if (prev.has(id)) return prev;
+      setReadyKeys((prev) => {
+        if (prev.has(key)) return prev;
         const next = new Set(prev);
-        next.add(id);
+        next.add(key);
         return next;
       });
     };
 
-    for (const game of visibleGames) {
-      if (startedPreloadRef.current.has(game.id)) continue;
-      startedPreloadRef.current.add(game.id);
+    for (const item of visibleItems) {
+      if (startedPreloadRef.current.has(item.key)) continue;
+      startedPreloadRef.current.add(item.key);
 
-      if (!game.imageUrl) {
-        markReady(game.id);
+      if (!item.imageUrl) {
+        markReady(item.key);
         continue;
       }
 
@@ -1360,7 +1395,7 @@ export default function App() {
         if (settled) return;
         settled = true;
         window.clearTimeout(fallbackTimer);
-        markReady(game.id);
+        markReady(item.key);
       };
 
       const img = new Image();
@@ -1368,27 +1403,27 @@ export default function App() {
       const fallbackTimer = window.setTimeout(done, 900);
       img.onload = done;
       img.onerror = done;
-      img.src = game.imageUrl;
+      img.src = item.imageUrl;
       if (img.complete) done();
     }
-  }, [visibleGames]);
+  }, [visibleItems]);
 
   useEffect(() => {
-    const nextGame = visibleGames[revealedCount];
-    if (!nextGame) return;
-    if (!readyIds.has(nextGame.id)) return;
+    const nextItem = visibleItems[revealedCount];
+    if (!nextItem) return;
+    if (!readyKeys.has(nextItem.key)) return;
 
     const timer = window.setTimeout(() => {
       setRevealedCount((c) => c + 1);
     }, 18);
     return () => window.clearTimeout(timer);
-  }, [visibleGames, revealedCount, readyIds]);
+  }, [visibleItems, revealedCount, readyKeys]);
 
-  const displayedGames = useMemo(
-    () => visibleGames.slice(0, revealedCount),
-    [visibleGames, revealedCount]
+  const displayedItems = useMemo(
+    () => visibleItems.slice(0, revealedCount),
+    [visibleItems, revealedCount]
   );
-  const isRevealing = revealedCount < visibleGames.length;
+  const isRevealing = revealedCount < visibleItems.length;
 
   // Lazy Firestore detail loader with local memory cache (already pre-filled from games doc!)
   const handleLoadDetails = useCallback(
@@ -1614,9 +1649,10 @@ export default function App() {
     const currentKey = selectedCollection ? `col:${selectedCollection.id}` : activeTab;
     if (pending.key !== currentKey) return;
     if (
+      activeTab !== 'online' &&
       activeTab !== 'collections' &&
       activeTab !== 'request' &&
-      displayedGames.length < visibleGames.length
+      displayedItems.length < visibleItems.length
     ) {
       return;
     }
@@ -1626,7 +1662,7 @@ export default function App() {
     window.requestAnimationFrame(() => {
       window.scrollTo({ top: targetY, behavior: 'instant' as ScrollBehavior });
     });
-  }, [activeTab, selectedCollection, visibleGames.length, displayedGames.length]);
+  }, [activeTab, selectedCollection, visibleItems.length, displayedItems.length]);
 
   const handleToggleSave = useCallback(
     (gameId: number) => {
@@ -1861,20 +1897,21 @@ export default function App() {
     tabScrollYRef.current['collections'] = window.scrollY;
     preserveRevealRef.current = true;
     pendingScrollRestoreRef.current = { key: `col:${col.id}`, y: 0 };
-    setVisibleCount(INITIAL_VISIBLE);
+    setVisibleCount(Math.max(INITIAL_VISIBLE, col.games.length));
     setSelectedCollection(col);
     setActiveTab('games');
     setSearchQuery('');
     setSizeFilter('all');
+    setSortOption('latest');
     writeHistoryPath(buildBasePath('games', col), 'push', { gvCollection: col.id });
   };
 
   const handleLoadMore = useCallback(() => {
-    setVisibleCount((prev) => Math.min(prev + LOAD_MORE_STEP, filteredGames.length));
-  }, [filteredGames.length]);
+    setVisibleCount((prev) => Math.min(prev + LOAD_MORE_STEP, displayItems.length));
+  }, [displayItems.length]);
 
   useEffect(() => {
-    if (!hasMore || isRevealing || activeTab === 'collections' || activeTab === 'request') return;
+    if (!hasMore || isRevealing || activeTab === 'online' || activeTab === 'collections' || activeTab === 'request') return;
     const target = loadMoreRef.current;
     if (!target) return;
 
@@ -2052,7 +2089,9 @@ export default function App() {
             </div>
           </div>
         )}
-        {activeTab === 'collections' ? (
+        {activeTab === 'online' ? (
+          <OnlineGamesView />
+        ) : activeTab === 'collections' ? (
           <CollectionsView
             collections={collections}
             onSelectCollection={handleSelectCollection}
@@ -2158,6 +2197,22 @@ export default function App() {
                     </button>
                   )}
 
+                  {activeTab === 'games' && !selectedCollection && !searchQuery.trim() && sizeFilter === 'all' && sortOption === 'latest' && (
+                    <button
+                      type="button"
+                      onClick={() => setGroupSeries((prev) => !prev)}
+                      title={groupSeries ? 'Showing series grouped into single cards' : 'Showing every game individually'}
+                      className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-all whitespace-nowrap ${
+                        groupSeries
+                          ? 'border-orange-500/50 bg-orange-500/12 text-orange-600 dark:border-orange-500/45 dark:bg-orange-500/15 dark:text-orange-300'
+                          : 'border-zinc-200 bg-zinc-50 text-zinc-600 hover:border-orange-500/40 dark:border-white/[0.08] dark:bg-[#17171E] dark:text-zinc-400'
+                      }`}
+                    >
+                      <Layers className="h-3.5 w-3.5 shrink-0" />
+                      <span>{groupSeries ? 'Series Grouped' : 'All Flat'}</span>
+                    </button>
+                  )}
+
                   <div className="relative shrink-0">
                     <select
                       aria-label="Sort games"
@@ -2165,7 +2220,7 @@ export default function App() {
                       onChange={(e) => setSortOption(e.target.value as SortOption)}
                       className="h-9 min-w-[144px] appearance-none rounded-lg border border-zinc-200 bg-zinc-50 pe-8 ps-3 text-xs font-semibold text-zinc-800 transition-colors hover:border-orange-500/50 focus:border-orange-500 focus:outline-none dark:border-white/[0.08] dark:bg-[#17171E] dark:text-zinc-200"
                     >
-                      <option value="latest">{t.sortLatest}</option>
+                      <option value="latest">{selectedCollection ? 'Series Order (#1→)' : t.sortLatest}</option>
                       <option value="mirrors-desc">{t.sortMostMirrors}</option>
                       <option value="size-desc">{t.sortSizeDesc}</option>
                       <option value="size-asc">{t.sortSizeAsc}</option>
@@ -2192,7 +2247,11 @@ export default function App() {
                     : t.allGames}
                 </h2>
                 <span className="text-xs font-medium tabular-nums text-zinc-500 dark:text-zinc-400">
-                  · {gamesLoading ? '...' : formatNumber(filteredGames.length)}
+                  · {gamesLoading
+                    ? '...'
+                    : shouldGroupInGrid && displayItems.length < filteredGames.length
+                    ? `${formatNumber(displayItems.length)} items (${formatNumber(filteredGames.length)} games)`
+                    : formatNumber(filteredGames.length)}
                 </span>
               </div>
 
@@ -2247,23 +2306,39 @@ export default function App() {
                   Retry
                 </button>
               </div>
-            ) : visibleGames.length > 0 ? (
+            ) : visibleItems.length > 0 ? (
               <>
-                {displayedGames.length > 0 && (
+                {displayedItems.length > 0 && (
                   <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7 min-[1800px]:grid-cols-8">
-                    {displayedGames.map((game) => (
-                      <GameCard
-                        key={game.id}
-                        game={game}
-                        isSaved={savedSet.has(game.id)}
-                        isUnlocked={isAdmin || unlockedGameIds.has(game.id)}
-                        stats={statsMap[game.id]}
-                        onSelect={(g) => handleOpenGame(g, 'push')}
-                        onToggleSave={handleToggleSave}
-                        highlightSize={game.sizeMB >= 30000}
-                        isRevealed
-                      />
-                    ))}
+                    {displayedItems.map((item, idx) =>
+                      item.type === 'series' ? (
+                        <SeriesCard
+                          key={item.key}
+                          collection={item.collection}
+                          onSelect={handleSelectCollection}
+                        />
+                      ) : (
+                        <GameCard
+                          key={item.key}
+                          game={item.game}
+                          isSaved={savedSet.has(item.game.id)}
+                          isUnlocked={isAdmin || unlockedGameIds.has(item.game.id)}
+                          stats={statsMap[item.game.id]}
+                          onSelect={(g) => handleOpenGame(g, 'push')}
+                          onToggleSave={handleToggleSave}
+                          highlightSize={item.game.sizeMB >= 30000}
+                          isRevealed
+                          serialBadge={
+                            selectedCollection &&
+                            sortOption === 'latest' &&
+                            !searchQuery.trim() &&
+                            sizeFilter === 'all'
+                              ? `#${idx + 1}`
+                              : undefined
+                          }
+                        />
+                      )
+                    )}
                   </div>
                 )}
               </>
@@ -2297,8 +2372,8 @@ export default function App() {
                   <div className="inline-flex flex-wrap items-center justify-center gap-2 rounded-full border border-zinc-200/80 bg-white/80 px-4 py-2 text-xs font-medium text-zinc-600 tabular-nums shadow-sm backdrop-blur-sm dark:border-white/10 dark:bg-[#14141B]/90 dark:text-zinc-300">
                     <Loader2 className="h-3.5 w-3.5 animate-spin text-orange-500" />
                     <span>
-                      Loading cards ({formatNumber(displayedGames.length)} /{' '}
-                      {formatNumber(filteredGames.length)}
+                      Loading cards ({formatNumber(displayedItems.length)} /{' '}
+                      {formatNumber(displayItems.length)}
                       {filteredGames.length < allGames.length && activeTab === 'games'
                         ? ` · ${formatNumber(allGames.length)} total`
                         : ''}
@@ -2319,8 +2394,8 @@ export default function App() {
                     <div className="flex items-center gap-2 text-xs font-medium text-zinc-500 tabular-nums dark:text-zinc-400">
                       <Loader2 className="h-3.5 w-3.5 animate-spin text-orange-500" />
                       <span>
-                        Loaded {formatNumber(displayedGames.length)} of{' '}
-                        {formatNumber(filteredGames.length)}
+                        Loaded {formatNumber(displayedItems.length)} of{' '}
+                        {formatNumber(displayItems.length)}
                         {filteredGames.length < allGames.length && activeTab === 'games'
                           ? ` (${formatNumber(allGames.length)} total)`
                           : ''}
@@ -2331,16 +2406,18 @@ export default function App() {
                       onClick={handleLoadMore}
                       className="inline-flex items-center gap-2 rounded-xl border border-zinc-300 bg-white px-5 py-2.5 text-xs font-semibold text-zinc-800 whitespace-nowrap transition-colors hover:border-orange-500 hover:text-orange-600 dark:border-white/10 dark:bg-[#13131A] dark:text-zinc-200 dark:hover:border-orange-500/60 dark:hover:text-orange-400"
                     >
-                      Load +{Math.min(LOAD_MORE_STEP, filteredGames.length - displayedGames.length)} more
+                      Load +{Math.min(LOAD_MORE_STEP, displayItems.length - displayedItems.length)} more
                     </button>
                   </>
-                ) : filteredGames.length > INITIAL_VISIBLE ? (
+                ) : displayItems.length > INITIAL_VISIBLE ? (
                   <div className="flex w-full max-w-lg flex-col items-center gap-2.5">
                     <div className="flex w-full items-center gap-3 text-xs font-medium text-zinc-500 tabular-nums dark:text-zinc-500">
                       <span className="h-px flex-1 bg-zinc-300/80 dark:bg-white/[0.08]" aria-hidden="true" />
                       <span>
-                        All {formatNumber(filteredGames.length)}
-                        {filteredGames.length < allGames.length && activeTab === 'games'
+                        All {formatNumber(displayItems.length)}
+                        {shouldGroupInGrid
+                          ? ` items shown (${formatNumber(filteredGames.length)} games)`
+                          : filteredGames.length < allGames.length && activeTab === 'games'
                           ? ` matching games shown (${formatNumber(allGames.length)} total)`
                           : ' games loaded'}
                       </span>
@@ -2432,6 +2509,13 @@ export default function App() {
           onSelectGame={(g) => handleOpenGame(g, 'replace')}
           onToggleSave={handleToggleSave}
           onNavigateAdjacent={handleNavigateAdjacent}
+          collections={collections}
+          onOpenCollection={(col) => {
+            setSelectedGame(null);
+            setSearchModalOpen(false);
+            setGameOpenedFromSearch(false);
+            handleSelectCollection(col);
+          }}
         />
       )}
 

@@ -24,6 +24,7 @@ export const SUPPORTED_LANGUAGES: LanguageOption[] = [
 export interface TranslationStrings {
   navGames: string;
   navTop: string;
+  navOnline: string;
   navCollections: string;
   navSaved: string;
   navRequest: string;
@@ -86,6 +87,7 @@ export interface TranslationStrings {
 const EN: TranslationStrings = {
   navGames: 'Games',
   navTop: 'Top Picks',
+  navOnline: 'Online Games',
   navCollections: 'Collections',
   navSaved: 'Saved',
   navRequest: 'Request',
@@ -150,6 +152,7 @@ const TRANSLATIONS: Record<LangCode, Partial<TranslationStrings>> = {
   ar: {
     navGames: 'الألعاب',
     navTop: 'الأكثر رواجاً',
+    navOnline: 'ألعاب أونلاين',
     navCollections: 'السلاسل',
     navSaved: 'المحفوظة',
     navRequest: 'طلب لعبة',
@@ -211,6 +214,7 @@ const TRANSLATIONS: Record<LangCode, Partial<TranslationStrings>> = {
   zh: {
     navGames: '游戏库',
     navTop: '热门推荐',
+    navOnline: '在线游戏',
     navCollections: '精选合集',
     navSaved: '我的收藏',
     navRequest: '求游戏',
@@ -272,6 +276,7 @@ const TRANSLATIONS: Record<LangCode, Partial<TranslationStrings>> = {
   bn: {
     navGames: 'গেমস',
     navTop: 'সেরা',
+    navOnline: 'অনলাইন',
     navCollections: 'কালেকশন',
     navSaved: 'সেভড',
     navRequest: 'রিকোয়েস্ট',
@@ -332,6 +337,7 @@ const TRANSLATIONS: Record<LangCode, Partial<TranslationStrings>> = {
   es: {
     navGames: 'Juegos',
     navTop: 'Destacados',
+    navOnline: 'Online',
     navCollections: 'Colecciones',
     navSaved: 'Guardados',
     navRequest: 'Pedir',
@@ -359,6 +365,7 @@ const TRANSLATIONS: Record<LangCode, Partial<TranslationStrings>> = {
   fr: {
     navGames: 'Jeux',
     navTop: 'Top',
+    navOnline: 'En ligne',
     navCollections: 'Collections',
     navSaved: 'Favoris',
     navRequest: 'Demander',
@@ -386,6 +393,7 @@ const TRANSLATIONS: Record<LangCode, Partial<TranslationStrings>> = {
   pt: {
     navGames: 'Jogos',
     navTop: 'Destaques',
+    navOnline: 'Online',
     navCollections: 'Coleções',
     navSaved: 'Salvos',
     navRequest: 'Pedir',

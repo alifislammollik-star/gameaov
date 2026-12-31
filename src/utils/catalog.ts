@@ -1,4 +1,5 @@
-import type { CollectionGroup, Game, SizeFilter, SortOption } from '../types/game';
+import type { CollectionGroup, Game, GameDetails, SizeFilter, SortOption } from '../types/game';
+import { buildAllCollections, findSeriesForGame } from './series';
 
 export const LETTERS = [
   'All',
@@ -6,129 +7,6 @@ export const LETTERS = [
   'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M',
   'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z',
 ] as const;
-
-const COLLECTION_DEFS: { id: string; name: string; keywords: string[]; description: string }[] = [
-  {
-    id: 'nfs',
-    name: 'Need for Speed',
-    keywords: ['need for speed', 'nfs'],
-    description: 'High-speed arcade racing classics from Underground to Heat.',
-  },
-  {
-    id: 'resident-evil',
-    name: 'Resident Evil',
-    keywords: ['resident evil'],
-    description: 'Survival horror remasters, remakes, and main series chapters.',
-  },
-  {
-    id: 'assassins-creed',
-    name: "Assassin's Creed",
-    keywords: ["assassin's creed", 'assassin’s creed', 'assassins creed', 'black flag resynced'],
-    description: 'Historical stealth action across centuries and empires.',
-  },
-  {
-    id: 'call-of-duty',
-    name: 'Call of Duty',
-    keywords: ['call of duty'],
-    description: 'Modern Warfare, Black Ops, and tactical shooter campaigns.',
-  },
-  {
-    id: 'final-fantasy',
-    name: 'Final Fantasy',
-    keywords: ['final fantasy'],
-    description: 'Classic pixel adventures through modern cinematic RPG epics.',
-  },
-  {
-    id: 'gta',
-    name: 'Grand Theft Auto',
-    keywords: ['grand theft auto', 'gta '],
-    description: 'Open-world crime sagas spanning Vice City, San Andreas, and beyond.',
-  },
-  {
-    id: 'fnaf',
-    name: "Five Nights at Freddy's",
-    keywords: ['five nights at freddy'],
-    description: 'Complete horror series including VR Help Wanted and Security Breach.',
-  },
-  {
-    id: 'lego',
-    name: 'LEGO Games',
-    keywords: ['lego '],
-    description: 'Family-friendly adventures across Star Wars, Marvel, Batman, and Harry Potter.',
-  },
-  {
-    id: 'sonic',
-    name: 'Sonic the Hedgehog',
-    keywords: ['sonic'],
-    description: 'High-velocity platformers, racers, and remastered classics.',
-  },
-  {
-    id: 'f1',
-    name: 'Formula 1',
-    keywords: ['f1 20', 'f1 22'],
-    description: 'Annual Formula 1 championship racing simulations.',
-  },
-  {
-    id: 'fifa',
-    name: 'FIFA & Football',
-    keywords: ['fifa ', 'efootball', 'pro evolution soccer', 'football manager', 'football life'],
-    description: 'Stadium football titles and career management simulations.',
-  },
-  {
-    id: 'far-cry',
-    name: 'Far Cry',
-    keywords: ['far cry'],
-    description: 'Open-world survival shooters from the original island to Yara.',
-  },
-  {
-    id: 'yakuza',
-    name: 'Yakuza',
-    keywords: ['yakuza'],
-    description: 'Kamurocho beat-em-up dramas and turn-based RPG entries.',
-  },
-  {
-    id: 'wwe',
-    name: 'WWE 2K',
-    keywords: ['wwe 2k'],
-    description: 'Pro wrestling roster editions and showcase modes.',
-  },
-  {
-    id: 'stronghold',
-    name: 'Stronghold',
-    keywords: ['stronghold'],
-    description: 'Medieval castle-building and real-time siege strategy.',
-  },
-  {
-    id: 'batman',
-    name: 'Batman Arkham',
-    keywords: ['batman'],
-    description: 'Gotham City action-adventure trilogy and GOTY editions.',
-  },
-  {
-    id: 'dark-souls',
-    name: 'Souls & FromSoftware',
-    keywords: ['dark souls', 'elden ring', 'sekiro', 'nioh'],
-    description: 'Challenging action RPGs with deep combat and boss encounters.',
-  },
-  {
-    id: 'battlefield',
-    name: 'Battlefield',
-    keywords: ['battlefield'],
-    description: 'Large-scale warfare shooters and historic campaigns.',
-  },
-  {
-    id: 'stalker',
-    name: 'S.T.A.L.K.E.R.',
-    keywords: ['s.t.a.l.k.e.r', 'stalker legends'],
-    description: 'Atmospheric Zone survival shooters and enhanced editions.',
-  },
-  {
-    id: 'mortal-kombat',
-    name: 'Mortal Kombat',
-    keywords: ['mortal kombat'],
-    description: 'Arcade fighting editions and komplete story collections.',
-  },
-];
 
 const POPULAR_KEYWORDS = [
   'grand theft auto',
@@ -270,31 +148,25 @@ export function getTopGames(
     .map((entry) => entry.game);
 }
 
-export function buildCollections(allGames: Game[]): CollectionGroup[] {
-  return COLLECTION_DEFS.map((def) => {
-    const matched = allGames.filter((g) => {
-      const lower = g.title.toLowerCase();
-      return def.keywords.some((kw) => lower.includes(kw));
-    });
-    const totalSizeGB = Math.round(
-      matched.reduce((sum, g) => sum + g.sizeMB, 0) / 1024
-    );
-    return {
-      ...def,
-      games: matched,
-      totalSizeGB,
-    };
-  })
-    .filter((c) => c.games.length >= 2)
-    .sort((a, b) => b.games.length - a.games.length);
+export function buildCollections(
+  allGames: Game[],
+  detailsMap?: Record<number, GameDetails>
+): CollectionGroup[] {
+  return buildAllCollections(allGames, detailsMap);
 }
 
 export function getRelatedGames(target: Game, allGames: Game[], limit = 6): Game[] {
+  const collections = buildAllCollections(allGames);
+  const seriesHit = findSeriesForGame(target, collections);
+  if (seriesHit) {
+    return seriesHit.collection.games.filter((g) => g.id !== target.id).slice(0, limit);
+  }
+
   const words = target.title
     .toLowerCase()
     .replace(/[^a-z0-9\s]/g, ' ')
     .split(/\s+/)
-    .filter((w) => w.length >= 3 && !['the', 'and', 'for', 'edition', 'remastered', 'deluxe', 'goty', 'ultimate', 'game', 'complete'].includes(w));
+    .filter((w) => w.length >= 4 && !['the', 'and', 'for', 'edition', 'remastered', 'deluxe', 'goty', 'ultimate', 'game', 'complete'].includes(w));
 
   if (words.length === 0) return [];
   const primary = words[0];
